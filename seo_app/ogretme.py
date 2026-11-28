@@ -5,6 +5,10 @@ Kosullar:
   ornek       : few-shot ornekler (ornekler.json)
   bilgi       : SEO bilgi tabanindan ilgili parcalar (RAG)
   ornek+bilgi : ikisi birden
+  rastgele    : bilgi tabanindan rastgele (sayfaya bagli tohumla) ayni sayida parca; getirmenin kontrol kosulu
+  sayfa       : sayfanin ana iceriginden, modelin gordugu ozette olmayan ilgili bolumler (sayfa_getir);
+                yeniden denemede ret nedenine gore ek bolum (tekrar_getirici)
+  sayfa+bilgi : sayfa + bilgi
 
 'bilgi' kosulunun iki alt yontemi vardir:
   - gomme (embedding) modeli verilirse  -> hibrit getirme (bilgi_getir)
@@ -27,6 +31,7 @@ yonetici modunda onayladigi/duzenledigi model onerileri (geri_bildirim.jsonl, ba
 import hashlib
 import json
 import math
+import random
 import time
 from collections import Counter
 from pathlib import Path
@@ -37,7 +42,7 @@ from .cikarma import kelimeler
 from .kurallar import ACIKLAMA, ALAN_SORUN, IZINLI_ALANLAR
 from .llm import istek_adresi
 
-KOSULLAR = ("sifir", "ornek", "bilgi", "ornek+bilgi")
+KOSULLAR = ("sifir", "ornek", "bilgi", "ornek+bilgi", "rastgele", "sayfa", "sayfa+bilgi")
 GENEL_ALAN = "genel"
 BAGLAM_SINIRI = 1600     # isteme eklenen bilgi parcalarinin toplam karakter ust siniri
 RRF_K = 60               # Reciprocal Rank Fusion sabiti (Cormack ve ark. 2009)
@@ -52,6 +57,9 @@ ORNEK_BUTCESI = 2400      # few-shot orneklerinin toplam karakter ust siniri (~6
 # 0,50 / 0,55 / 0,60 sorun isabetini 0,919 / 0,852 / 0,707'ye dusurdu. Bu yuzden esik kapali.
 GENEL_KOTA = 1            # getirmede genel yonerge parcasi en fazla bu kadar (kalan yer sorunlu alanlarin)
 BENZERLIK_ESIGI = None    # kosinus bu degerin altindaki dolgu parcasi atilir (None: esik yok)
+SAYFA_K = 3               # ilk istekte getirilen sayfa bolumu sayisi
+SAYFA_TEKRAR_K = 2        # yeniden denemede ret nedenine gore eklenen bolum sayisi
+SAYFA_BUTCESI = 1200      # getirilen sayfa bolumlerinin toplam karakter ust siniri
 GERI_BILDIRIM = "geri_bildirim.jsonl"   # yonetici modunda kullanicinin onayladigi/duzenledigi model onerileri
 # ornek girdisinde her zaman kalan alanlar; digerleri yalnizca ilgili alan sorunluysa kalir
 ORNEK_ALAN_GIRDISI = {"meta_description": "meta_description", "h1": "h1", "img_alt": "alt_metni_eksik_gorseller"}
@@ -146,12 +154,16 @@ def bilgi_tabani(klasor):
     ham = yol.read_bytes()
     parcalar = json.loads(ham.decode("utf-8"))
     surum = hashlib.sha256(ham).hexdigest()[:12]
-    belgeler = [_belirtecler(belge_metni(p) + " " + " ".join(p.get("etiketler", []))) for p in parcalar]
-    df = Counter(t for b in belgeler for t in set(b))
-    bm25 = {"belgeler": belgeler, "df": df, "n": len(belgeler),
-            "ort": (sum(map(len, belgeler)) / len(belgeler)) if belgeler else 1.0}
+    bm25 = _bm25_dizini([belge_metni(p) + " " + " ".join(p.get("etiketler", [])) for p in parcalar])
     _KB_BELLEK[str(yol)] = (mt, parcalar, surum, bm25)
     return parcalar, surum, bm25
+
+
+def _bm25_dizini(metinler):
+    belgeler = [_belirtecler(m) for m in metinler]
+    df = Counter(t for b in belgeler for t in set(b))
+    return {"belgeler": belgeler, "df": df, "n": len(belgeler),
+            "ort": (sum(map(len, belgeler)) / len(belgeler)) if belgeler else 1.0}
 
 
 def bm25_puanlari(sorgu, bm25, k1=1.5, b=0.75):
@@ -326,6 +338,73 @@ def bilgi_getir(d, issues, klasor, embed_url, embed_model, k, rerank_url=None, r
     return [{x: p[x] for x in p if not x.startswith("_")} for p in secili], bilgi
 
 
+# ------------------------------------------------------------------ sayfa icerigi getirme
+def sayfa_sorgusu(d, issues):
+    """Sayfa bolumu sorgusu: sayfanin konusu (title, H1, H2, meta) ve duzeltilecek alanlar. Oneri sayfanin
+    ana konusunu anlatmalidir; bu yuzden sorun aciklamasindan cok sayfanin kendi basliklari agirliklidir."""
+    parcalar = [d.get("title") or "", " ".join(d.get("h1") or []), " ".join(d.get("h2") or []),
+                d.get("meta_description") or "", d.get("site_adi") or "",
+                "; ".join(ACIKLAMA.get(i["sorun"], i["sorun"]) for i in issues)]
+    return ". ".join(x for x in parcalar if x)
+
+
+def sayfa_getir(d, sorgu, embed_url, embed_model, k=SAYFA_K, haric=(), butce=SAYFA_BUTCESI):
+    """Ana icerik parcalarindan (cikarma.icerik_parcalari) sorguyla en ilgili k tanesi; modelin zaten
+    gordugu ozetin icindeki ve 'haric' verilen parcalar aday olmaz. Siralama bilgi_getir gibi BM25 +
+    kosinus RRF'si; gomme modeli yoksa yalnizca BM25. Secilenler sayfadaki sirasiyla doner.
+    (bolumler, kayit bilgisi) dondurur."""
+    t0 = time.perf_counter()
+    ozet, haric = d.get("icerik_ozeti") or "", set(haric)
+    adaylar = list(dict.fromkeys(p for p in d.get("icerik_parcalari") or [] if p not in ozet and p not in haric))
+    bilgi = {"yontem": None, "aday_sayisi": len(adaylar), "secilen": 0, "getirme_ms": 0.0}
+    if not adaylar:
+        return [], bilgi
+    bm = bm25_puanlari(sorgu, _bm25_dizini(adaylar))
+    siralamalar = {"bm25": [adaylar[i] for i in sorted(range(len(adaylar)), key=lambda i: -bm[i])]}
+    bilgi["yontem"] = "bm25"
+    if embed_model:
+        sorgu_onek, belge_onek = _onekler(embed_model)
+        try:
+            v = [_birim(x) for x in _embed(embed_url, embed_model, [sorgu_onek + sorgu] +
+                                           [belge_onek + a for a in adaylar])]
+        except (requests.RequestException, KeyError, ValueError) as e:
+            raise RuntimeError("Gömme modeline ulaşılamadı: " + embed_model + " (" + str(embed_url) + "). "
+                               "Ayrıntı: " + type(e).__name__) from e
+        kos = {a: _kosinus(v[0], v[i + 1]) for i, a in enumerate(adaylar)}
+        siralamalar["vektor"] = sorted(adaylar, key=lambda a: -kos[a])
+        bilgi["yontem"] = "hibrit"
+    puan = _rrf(siralamalar)
+    secili, toplam = [], 0
+    for a in sorted(adaylar, key=lambda a: -puan[a]):
+        if len(secili) >= k:
+            break
+        if toplam + len(a) > butce and secili:
+            continue
+        secili.append(a)
+        toplam += len(a)
+    sira = {a: i for i, a in enumerate(adaylar)}
+    secili.sort(key=lambda a: sira[a])
+    bilgi.update({"secilen": len(secili), "getirme_ms": round((time.perf_counter() - t0) * 1000, 1)})
+    return secili, bilgi
+
+
+def tekrar_getirici(d, embed_url, embed_model, verilen=(), k=SAYFA_TEKRAR_K):
+    """llm_fixes yeniden denemesi icin: reddedilen onerinin metni, ret nedeni ve eksik alanlardan sorgu kurup
+    daha once verilmemis sayfa bolumlerini getiren fonksiyon. Uydurma reddinde modele sayfanin o konudaki
+    gercek ifadesini, uzunluk reddinde sayfanin ozunu anlatan bolumu verir."""
+    verilmis = list(verilen)
+
+    def getir(reddedilen, eksik):
+        terimler = [str((r.get("oneri") or {}).get("yeni_deger") or "") for r in reddedilen]
+        terimler += [str(r.get("neden", "")).split(":", 1)[1] for r in reddedilen if ":" in str(r.get("neden", ""))]
+        sorgu = ". ".join(x.strip() for x in [d.get("title") or "", " ".join(d.get("h1") or []), *terimler,
+                                              " ".join(eksik)] if x and x.strip())
+        ek, _ = sayfa_getir(d, sorgu, embed_url, embed_model, k=k, haric=verilmis)
+        verilmis.extend(ek)
+        return ek
+    return getir
+
+
 # ------------------------------------------------------------------ istem metni
 def _ornek_metni(o, alanlar):
     """Few-shot ornegini sikistirir: yalnizca sayfanin sorunlu alanlarina ait girdi, sorun ve oneriler;
@@ -447,6 +526,23 @@ def ogretme_metni(kosul, d, issues, klasor, k, embed_url, embed_model,
         sira = {id(o): i for i, o in enumerate(ornekler)}
         bilgi["ornek_kimlikleri"] = [sira[id(o)] + 1 if sira[id(o)] < sabit else "gb:" + o["kaynak"]["site"]
                                      for o in secili_o]
+    if kosul == "rastgele":
+        # kontrol kosulu: getirme yerine sayfaya bagli tohumla rastgele parcalar (ayni sayi, ayni bicim, ayni
+        # baglam butcesi). Getirmenin faydasi, rastgele parcalara gore farkla olculur.
+        tum, surum, _ = bilgi_tabani(klasor)
+        rng = random.Random(hashlib.sha256(((d.get("title") or "") + "|" + (site or "")).encode()).hexdigest())
+        secili = rng.sample(tum, min(bilgi_k or k, len(tum)))
+        while len(secili) > 1 and sum(len(belge_metni(p)) for p in secili) > BAGLAM_SINIRI:
+            secili.pop()
+        bilgi.update({"yontem": "rastgele", "kb_surum": surum, "kimlikler": [p["id"] for p in secili],
+                      "parcalar": [{"id": p["id"], "alan": p.get("alan"), "baslik": p.get("baslik")} for p in secili]})
+        satirlar = ["[" + p["id"] + "] " + p.get("baslik", "") + ": " + p["icerik"] for p in secili]
+        parcalar.append("\n\nSEO BILGI TABANI (yazim yonergeleri; sayfa bilgisi degildir. Onerinin dayandigi "
+                        "parcalarin kimligini 'kaynaklar' alanina yaz):\n" + "\n".join("- " + s for s in satirlar))
+        bilgi["kural"] = len(satirlar)
+    if "sayfa" in kosul:
+        bolumler, sbilgi = sayfa_getir(d, sayfa_sorgusu(d, issues), embed_url, embed_model)
+        bilgi["sayfa_bolumleri"], bilgi["sayfa_getirme"] = bolumler, sbilgi
     if "bilgi" in kosul:
         if embed_model:
             try:

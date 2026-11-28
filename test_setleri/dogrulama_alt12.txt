@@ -1,0 +1,14 @@
+# Doğrulama setinin alt kümesi (5 Kasım 2026): dogrulama_seti.txt'deki 36 siteden her 3. site.
+# RAG önerileri 1, 2 ve 5'in (sayfa getirme, ret nedenine göre getirme, rastgele kontrol) hızlı denemesi için.
+https://www.konya.bel.tr
+https://www.kocaeli.bel.tr
+https://www.bolu.bel.tr
+https://www.yok.gov.tr
+https://www.mavi.com
+https://www.englishhome.com
+https://www.simitsarayi.com
+https://www.istanbulmodern.org
+https://www.losev.org.tr
+https://www.tatilsepeti.com
+https://www.atauni.edu.tr
+https://www.cu.edu.tr

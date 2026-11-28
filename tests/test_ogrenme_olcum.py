@@ -328,3 +328,98 @@ def test_deney_devam_biten_sayfalari_atlar(monkeypatch, tmp_path):
                                     gunluk=lambda m: None, devam=True)
     assert cagrilar == [("sifir", ["https://b.test/"]), ("ornek+bilgi", ["https://a.test/", "https://b.test/"])]
     assert all(len(v) == 2 for v in satirlar.values())                 # her site iki kombinasyonla ozetlendi
+
+
+def test_deney_devam_hatali_sayfayi_yeniden_calistirir_eskileri_korur(monkeypatch, tmp_path):
+    """16 Kasim: ag kesintisinde 'hata' kaydi yazilan sayfa devamda yeniden calistirilir; topluca_analiz site
+    rapor.json'unu yalnizca o kosunun kayitlariyla yazdigi icin ayni sitenin onceden biten sayfalari korunmali."""
+    import deney
+    cagrilar = []
+
+    def sahte_topluca(hedefler, ayarlar, ogretme, kok, alt_yol, gunluk=None):
+        cagrilar.append([h["url"] for h in hedefler])
+        siteler = {}
+        for h in hedefler:                                              # gercegi gibi: site basina uzerine yazar
+            siteler.setdefault(deney.site_adi(h["url"]), []).append({"ad": h["url"], "model": "m", "cozum_orani": 1.0})
+        for site, kayitlar in siteler.items():
+            k = Path(kok) / site / alt_yol
+            k.mkdir(parents=True, exist_ok=True)
+            (k / "rapor.json").write_text(json.dumps(kayitlar), encoding="utf-8")
+    monkeypatch.setattr(deney, "topluca_analiz", sahte_topluca)
+    hedefler = [{"url": "https://a.test/"}, {"url": "https://a.test/iki"}, {"url": "https://a.test/uc"}]
+    k = tmp_path / deney.site_adi("https://a.test/") / "z" / "m__sifir__r1"
+    k.mkdir(parents=True)
+    (k / "rapor.json").write_text(json.dumps([
+        {"ad": "https://a.test/", "model": "m", "cozum_orani": 1.0},
+        {"ad": "https://a.test/iki", "hata": "ConnectionError: Failed to resolve 'a.test'"}]), encoding="utf-8")
+    deney.deney_calistir(hedefler, ["m"], ["sifir"], [1], {}, tmp_path, "z", None, gunluk=lambda m: None, devam=True)
+    assert cagrilar == [["https://a.test/iki", "https://a.test/uc"]]
+    kayitlar = json.loads((k / "rapor.json").read_text(encoding="utf-8"))
+    assert [x["ad"] for x in kayitlar] == ["https://a.test/", "https://a.test/iki", "https://a.test/uc"]
+    assert not any(x.get("hata") for x in kayitlar)
+
+
+def test_metin_ve_gorsel_cozum_orani_ayri(monkeypatch, tmp_path):
+    """Gorev 1: 12'den fazla alt'siz gorselli sayfada gorsel sorunu kalir; metin orani bundan etkilenmez."""
+    from conftest import html_yap, sahte_canli, sahte_model
+    from seo_app import boru
+    govde = "".join(f'<img src="/g{i}.png">' for i in range(14))
+    sahte_canli(monkeypatch, {"https://ornek.edu.tr": html_yap(title="Kisa", govde=govde)})
+    fixes = [{"alan": "title", "hedef": "", "yeni_deger": "Duzce Universitesi Bilgisayar Muhendisligi Bolumu"}]
+    fixes += [{"alan": "img_alt", "hedef": f"g{i + 1}", "hedef_sira": i, "hedef_src": f"/g{i}.png",
+               "yeni_deger": "Bolum gorseli"} for i in range(12)]
+    sahte_model(monkeypatch, fixes)
+    kayit = boru.analiz_et({"url": "ornek.edu.tr"}, {"model": "sahte"}, str(tmp_path))
+    assert set(kayit["modelle_cozulebilir"]) == {"title_kisa", "img_alt_eksik"}
+    assert kayit["gorsel_siniri_asildi"] is True
+    assert kayit["metin_cozum_orani"] == 1.0
+    assert kayit["gorsel_cozum_orani"] == 0.0
+
+
+def test_kombinasyon_ozeti_metin_gorsel_ortalamasi():
+    import deney
+    kayitlar = [{"metin_cozum_orani": 1.0, "gorsel_cozum_orani": 0.0, "gorsel_siniri_asildi": True, "model": "m"},
+                {"metin_cozum_orani": 0.5, "gorsel_cozum_orani": None, "gorsel_siniri_asildi": False, "model": "m"}]
+    s = deney.kombinasyon_ozeti("m", "sifir", 1, kayitlar, "x")
+    assert s["ort_metin_cozum_orani"] == 0.75
+    assert s["ort_gorsel_cozum_orani"] == 0.0
+    assert s["gorsel_siniri_asan_sayfa"] == 1
+
+
+def test_mcnemar_kesin_binom():
+    assert istatistik.mcnemar(0, 0) == 1.0
+    assert abs(istatistik.mcnemar(0, 6) - 0.03125) < 1e-9
+    assert abs(istatistik.mcnemar(8, 2) - 0.109375) < 1e-6
+
+
+def test_sorun_farklari_eslestirilmis_sorun_sayar():
+    import deney
+    ref = {"s1": {"modelle_cozulebilir": ["title_kisa", "h1_yok", "img_alt_eksik"],
+                  "kalan_sorunlar": ["title_kisa", "img_alt_eksik"]}}
+    kos = {"s1": {"modelle_cozulebilir": ["title_kisa", "h1_yok", "img_alt_eksik"], "kalan_sorunlar": []}}
+    olc = {("m", "sifir", 1): ref, ("m", "bilgi", 1): kos}
+    satirlar = deney.sorun_farklari(olc, referans="sifir")
+    metin = [x for x in satirlar if x["kapsam"] == "metin"][0]
+    tum = [x for x in satirlar if x["kapsam"] == "tum"][0]
+    assert (metin["sorun"], metin["yalniz_kosul"], metin["yalniz_referans"]) == (2, 1, 0)
+    assert (tum["sorun"], tum["yalniz_kosul"], tum["yalniz_referans"]) == (3, 2, 0)
+    assert metin["kosul"] == "bilgi" and metin["referans"] == "sifir" and metin["anlamli"] == "hayir"
+
+
+def test_sorun_farklari_karsilastirilacak_sorun_yoksa_satir_yok():
+    import deney
+    bos = {"s1": {"modelle_cozulebilir": [], "kalan_sorunlar": []}}
+    assert deney.sorun_farklari({("m", "sifir", 1): bos, ("m", "bilgi", 1): dict(bos)}, referans="sifir") == []
+
+
+def test_girdi_kaynakli_uydurma_orani():
+    import deney
+    kayitlar = [{"model": "m", "fixes": [], "reddedilen": [
+        {"neden": "sayfada_olmayan_ifade: bakla, lokum", "girdide_olan_kokler": ["bakla", "lokum"]},
+        {"neden": "sayfada_olmayan_ifade: kuant, uzay", "girdide_olan_kokler": ["uzay"]},
+        {"neden": "sayfada_olmayan_ifade: hekim, mevzu"},                       # eski kayit: etiket yok
+        {"neden": "title_uzunluk_61"}]}]
+    s = deney.kombinasyon_ozeti("m", "sifir", 1, kayitlar, "x")
+    assert s["girdi_kaynakli_uydurma_orani"] == 0.5        # etiketli 2 retten 1'inin tum kokleri girdide
+    assert deney.kombinasyon_ozeti("m", "sifir", 1, [{"model": "m", "fixes": []}], "x")[
+        "girdi_kaynakli_uydurma_orani"] == ""

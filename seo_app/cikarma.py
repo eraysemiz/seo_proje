@@ -183,6 +183,23 @@ def dosya_adi(src):
     return os.path.basename(unquote(src.split("?")[0]))[:60]
 
 
+PARCA_KELIME = 60        # sayfa getirme parcasinin kelime uzunlugu
+PARCA_KAYMA = 45         # ardisik parcalar arasindaki kayma (15 kelime ortusme: cumle bolunse de baglam kalir)
+PARCA_EN_FAZLA = 80      # cok uzun sayfalarda parca sayisi siniri (gomme istegi kucuk kalsin)
+
+
+def icerik_parcalari(metin, kelime=PARCA_KELIME, kayma=PARCA_KAYMA, en_fazla=PARCA_EN_FAZLA):
+    """Ana icerik metnini ortusen kelime pencerelerine boler (sayfa icerigi getirme icin)."""
+    w = metin.split()
+    if not w:
+        return []
+    son = max(len(w) - kelime, 0)
+    baslar = list(range(0, son + 1, kayma))
+    if baslar[-1] != son:
+        baslar.append(son)
+    return [" ".join(w[i:i + kelime]) for i in baslar][:en_fazla]
+
+
 def extract(html: str) -> dict:
     soup = BeautifulSoup(html, "lxml")
     meta = meta_aciklama_etiketi(soup)
@@ -232,6 +249,9 @@ def extract(html: str) -> dict:
     # uzun metnin ara basliklarla bolumlenip bolumlenmedigi (ana icerik bolgesindeki H2/H3 sayisi)
     sonuc["icerik_ara_baslik_sayisi"] = len(icerik.find_all(["h2", "h3"]))
     sonuc["icerik_imzasi"] = icerik_imzasi(icerik_metni)
+    # sayfa getirme (ogretme.sayfa_getir): model yalnizca kesilmis ozeti gorur, sadakat denetimi ise
+    # ana icerigin tamamina bakar; ozette olmayan ilgili bolumler bu parcalardan getirilir
+    sonuc["icerik_parcalari"] = icerik_parcalari(icerik_metni)
     # icerik_ozeti: modele ve bilgi getirme sorgusuna giden ozet (menu/alt bilgi ve baglanti
     # listeleri ayiklanmis icerik bolgesi); bos kalirsa daha genis metne donulur
     sonuc["icerik_kokleri"] = kokler(icerik_metni)          # odak terim denetimi icin (title haric)

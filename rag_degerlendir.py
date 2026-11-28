@@ -79,8 +79,21 @@ ATLANACAK_YOL = re.compile(r"(login|giris|uye|sepet|cart|hesap|account|arama|sea
 
 
 def ic_sayfa_sec(html, taban):
-    """Anasayfadan ayni host'taki anlamli bir ic sayfa: en az bir yol parcasi olan, baglanti metni
-    8+ karakter olan adaylarin ortasindaki (menunun ilk ve son ogelerinden kacinmak icin)."""
+    """Anasayfadan ayni host'taki anlamli bir ic sayfa: adaylarin ortasindaki (menunun ilk ve son
+    ogelerinden kacinmak icin). Aday yoksa None."""
+    return (ic_sayfalar(html, taban, 1) or [None])[0]
+
+
+def ic_sayfalar(html, taban, adet):
+    """Ayni host'taki anlamli ic sayfa adaylarindan (en az bir yol parcasi, baglanti metni 8+ karakter)
+    esit aralikli 'adet' tanesi; aday azsa hepsi. adet=1 icin ortadaki aday."""
+    adaylar = _ic_sayfa_adaylari(html, taban)
+    if len(adaylar) <= adet:
+        return adaylar
+    return [adaylar[int((i + 0.5) * len(adaylar) / adet)] for i in range(adet)]
+
+
+def _ic_sayfa_adaylari(html, taban):
     host = urlparse(taban).hostname
     adaylar, gorulen = [], set()
     for a in BeautifulSoup(html, "lxml").find_all("a", href=True):
@@ -92,7 +105,7 @@ def ic_sayfa_sec(html, taban):
             continue
         gorulen.add(adres)
         adaylar.append(adres)
-    return adaylar[len(adaylar) // 2] if adaylar else None
+    return adaylar
 
 
 def veri_ekle(liste_yolu, bekleme=1.0):

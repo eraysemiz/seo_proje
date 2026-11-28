@@ -30,6 +30,17 @@ def test_dogrula_uzunluk_ve_html(ornek_sayfa):
     assert dogrula(oneri("h1", "<b>Bilgisayar Muhendisligi</b>"), ornek_sayfa, KODLAR, set(), {})[1] == "html_etiketi_iceriyor"
 
 
+def test_dogrula_metin_olmayan_hedef_reddedilir(ornek_sayfa):
+    """22 Kasim: aday3'te model hedef olarak liste verdi (ornegin ["g1", "g2"]); .strip() cagrisi sayfayi
+    AttributeError ile dusurdu. Metin olmayan hedef cokmeden reddedilmeli."""
+    for hedef in (["g1", "g2"], {"id": "g1"}, 3):
+        ok, neden = dogrula(oneri("img_alt", "Bolum binasi", hedef), ornek_sayfa, KODLAR, set(), {"g1": {}})
+        assert not ok and neden == "gecersiz_hedef"
+    ok, neden = dogrula(oneri("title", "Duzce Universitesi Bilgisayar Muhendisligi", ["x"]), ornek_sayfa, KODLAR,
+                        set(), {})
+    assert not ok and neden == "gecersiz_hedef"
+
+
 def test_dogrula_gecersiz_alan_ve_gereksiz_degisiklik(ornek_sayfa):
     assert dogrula(oneri("canonical", "https://x"), ornek_sayfa, KODLAR, set(), {})[1] == "gecersiz_alan"
     ok, neden = dogrula(oneri("title", "Duzce Universitesi Bilgisayar Muhendisligi"), ornek_sayfa, ["h1_yok"], set(), {})

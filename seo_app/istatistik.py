@@ -3,6 +3,7 @@
 wilson_alt   : bir oranin %95 guven araliginin alt siniri; az ornekle olculen dogrulugu iyimser okumamak icin
 cohen_kappa  : iki etiketcinin sansla duzeltilmis uyumu
 bootstrap_fark: eslestirilmis iki kosulun ortalama farki ve %95 guven araligi (sayfa basina yeniden ornekleme)
+mcnemar      : eslestirilmis ikili sonuclarda (ornek: sorun cozuldu mu) iki kosulun kesin farki testi
 """
 import math
 import random
@@ -44,3 +45,13 @@ def bootstrap_fark(a, b, tekrar=2000, tohum=0):
     ortalamalar = sorted(sum(farklar[r.randrange(n)] for _ in range(n)) / n for _ in range(tekrar))
     return {"fark": round(sum(farklar) / n, 4), "alt": round(ortalamalar[int(0.025 * tekrar)], 4),
             "ust": round(ortalamalar[int(0.975 * tekrar) - 1], 4), "n": n}
+
+
+def mcnemar(yalniz_a, yalniz_b):
+    """Eslestirilmis ikili sonuclar icin kesin (binom) iki yonlu McNemar p degeri.
+    yalniz_a: yalnizca A kosulunda basarili olan oge sayisi, yalniz_b: yalnizca B'de. Ikisi de 0 ise 1.0."""
+    n = yalniz_a + yalniz_b
+    if n == 0:
+        return 1.0
+    kuyruk = sum(math.comb(n, i) for i in range(min(yalniz_a, yalniz_b) + 1))
+    return min(1.0, 2 * kuyruk / 2 ** n)

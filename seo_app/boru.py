@@ -23,11 +23,11 @@ from urllib.parse import urljoin, urlparse
 
 from . import canli, rapor as rapor_modulu, tarama
 from .bagimsiz import cwv_sorunlari, pagespeed_seo
-from .cikarma import extract, url_anahtari, yapisal_veri
-from .kurallar import (cozum_yolu, ek_html_denetimi, kanonik_birlestirmeleri, odak_terim_denetimi, puan, puanlar,
+from .cikarma import ALT_LIMIT, extract, url_anahtari, yapisal_veri
+from .kurallar import (ALAN_SORUN, cozum_yolu, ek_html_denetimi, kanonik_birlestirmeleri, odak_terim_denetimi, puan, puanlar,
                        rule_checks, site_geneli, site_ozeti, tekillestir, yumusak_404_supheli)
 from .llm import llm_fixes
-from .ogretme import ogretme_metni
+from .ogretme import ogretme_metni, tekrar_getirici
 from .render import render_et
 from .uygula import apply_fixes, kural_duzelt
 
@@ -45,6 +45,10 @@ VARSAYILAN_AYARLAR = {
     "rerank_url": None,           # istege bagli yeniden siralama sunucusu (/rerank); yoksa LM Studio adresi
     "rerank_model": None,
     "json_schema": False,
+    # uretim varyantlari (deney.VARYANTLAR); varsayilanlar 16 Kasim oncesi davranisi korur
+    "sadakat_sozlugu": "icerik",  # "girdi": modele verilen sayfa verisindeki kelimeler de sadakatte bilinen sayilir
+    "geri_bildirim": "kod",       # "sayisal": yeniden denemede onceki deger ve kac karakter kisaltilacagi gider
+    "aday_sayisi": 1,             # ilk denemede uretilen aday cevap sayisi (>1: dogrulayicidan gecen ilk oneri)
     "dil": "tr",
     "uy_robots": True,
     "bekleme_sn": 1.0,
@@ -331,9 +335,16 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
                                        site=kayit["ad"])
         ilerleme = lambda sn, dus, cev: yaz("   model çalışıyor: " + str(sn) + " sn, " +
                                             str(cev) + " karakter cevap")
+        bolumler = ogr_bilgi.get("sayfa_bolumleri") or []
+        tekrar = (tekrar_getirici(d, a["embed_url"] or a["url"], a["embed_model"], verilen=bolumler)
+                  if "sayfa" in a["kosul"] else None)
         res = llm_fixes(d, model_sorunlari, a["model"], kayit["ad"], a["url"], a["max_tokens"],
                         a["timeout"], a["json_schema"], a["retry"], few_shot=ogr, ilerleme=ilerleme,
-                        kaynak_kimlikleri=ogr_bilgi.get("kimlikler", ()))
+                        kaynak_kimlikleri=ogr_bilgi.get("kimlikler", ()), sayfa_bolumleri=bolumler,
+                        tekrar_getir=tekrar, sadakat_sozlugu=a["sadakat_sozlugu"],
+                        geri_bildirim=a["geri_bildirim"], aday_sayisi=a["aday_sayisi"])
+        if "sayfa_getirme" in ogr_bilgi:
+            kayit["sayfa_getirme"] = ogr_bilgi["sayfa_getirme"]
         kayit.update(res)
         kayit["model"] = a["model"]
         kayit["kosul"] = a["kosul"]
@@ -386,6 +397,13 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
     oran = lambda lst: round(len([x for x in lst if x not in sonra_kodlar]) / len(lst), 2) if lst else None
     kayit["cozum_orani"] = None if a["yalnizca_denetim"] else oran(modelle)   # yalnizca modelin isi
     kayit["toplam_cozum_orani"] = oran(modelle + kuralla)
+    # gorsel sorunlari ALT_LIMIT ile sinirli: 12'den fazla hedefli sayfada hicbir kosul cozemez,
+    # bu yuzden metin (title/meta/h1) ve gorsel orani ayri raporlanir
+    gorsel = [x for x in modelle if x in ALAN_SORUN["img_alt"]]
+    metin = [x for x in modelle if x not in ALAN_SORUN["img_alt"]]
+    kayit["metin_cozum_orani"] = None if a["yalnizca_denetim"] else oran(metin)
+    kayit["gorsel_cozum_orani"] = None if a["yalnizca_denetim"] else oran(gorsel)
+    kayit["gorsel_siniri_asildi"] = len(d["img_no_alt"]) + len(d.get("img_anlamsiz_alt") or []) > ALT_LIMIT
 
     # ------------------------------------------------ 6. Ciktiyi kaydet
     if cikti_klasoru:
@@ -412,7 +430,7 @@ def csv_uret(sonuclar):
     sutunlar = ["ad", "durum_kodu", "model", "kosul", "ogretme_yontemi",
                 "once_sorun_sayisi", "sonra_sorun_sayisi", "once_puan", "sonra_puan",
                 "sayfa_sorun_sayisi", "site_sorun_sayisi", "cozum_orani", "toplam_cozum_orani",
-                "sure_sn", "sure_toplam_sn", "hata"]
+                "metin_cozum_orani", "gorsel_cozum_orani", "sure_sn", "sure_toplam_sn", "hata"]
     puan_alanlari = [(an, kap) for an in ("once", "sonra")
                      for kap in ("sayfa", "site", "icerik", "teknik", "guvenlik", "performans")]
     tampon = io.StringIO()

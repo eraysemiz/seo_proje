@@ -29,3 +29,6 @@ ogretme/geri_bildirim.jsonl
 .codex/
 CLAUDE.md
 AGENTS.md
+
+# Sorun günlüğü (yerelde kalır)
+SORUNLAR_VE_COZUMLER.md
