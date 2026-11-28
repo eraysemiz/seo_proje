@@ -257,7 +257,8 @@ class Cekirdek:
         if mod == "yonetici":
             self.calistir("Yönetici taraması", "yonet",
                           ["tara", "--kok", kok, "--url", adresler[0], "--sayfa", sayfa, "--derinlik", derinlik,
-                           *model_arg], bitince=self._plan_hazir)
+                           *model_arg, *(["--oto-uygula"] if self.ayar.get("oto_uygula") else [])],
+                          bitince=self._plan_hazir)
         else:
             self.calistir("Salt okunur tarama", "salt",
                           ["--adres", *adresler, "--sayfa", sayfa, "--derinlik", derinlik,

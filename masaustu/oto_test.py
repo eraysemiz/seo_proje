@@ -209,8 +209,9 @@ class Senaryo:
             sonuc["otomatik_uygulanan"] = sum(1 for d in plan["degisiklikler"]
                                               if d["durum"] == "uygulandi" and d.get("asama") == "otomatik")
             sonuc["asamalar"] = pl.asamalar(plan)
-            sonuc["sayilar_eslesti"] = self.sayilari_karsilastir(c.plan_klasoru, "otomatik sonrası")
-            sonuc["basarili"] = (sonuc["basarili"] and sonuc["otomatik_uygulanan"] > 0 and sonuc["asamalar"] == ["otomatik"]
+            sonuc["sayilar_eslesti"] = self.sayilari_karsilastir(c.plan_klasoru, "tarama sonrası")
+            # otomatik uygulama varsayilan olarak kapali: tarama siteye hicbir sey yazmaz
+            sonuc["basarili"] = (sonuc["basarili"] and sonuc["otomatik_uygulanan"] == 0 and sonuc["asamalar"] == []
                                  and sonuc["sayilar_eslesti"])
             return sonuc
         tarama = self.adim("Yönetici taraması ve özet kartları", tara)
@@ -236,23 +237,21 @@ class Senaryo:
             time.sleep(0.2)
             suzuldu = self.js("document.querySelectorAll('.satir').length") == 0
             self.js("(()=>{const a=document.querySelector('#f-ara');a.value='';a.dispatchEvent(new Event('input'))})()")
-            # otomatik asamada yazilmis bir degisiklik reddedilir: onayli asamada geri cekilmeli
-            self.tikla('[data-sekme="uygulanan"]')
-            time.sleep(0.5)
-            geri = next(d for d in plan["degisiklikler"] if d["durum"] == "uygulandi" and d.get("asama") == "otomatik")
-            self.tikla(f'.satir[data-id="{geri["id"]}"]')
-            self.var("#k-ret")
-            self.tikla("#k-ret")
-            kutu["geri"] = geri["id"]
-            self.tikla("#kural-hepsi")
-            time.sleep(0.2)
+            # ayni sorunun onerileri gruplanir: ilk grubun "Tumunu onayla" dugmesi topluca onaylar
+            kod = self.js("(()=>{const b=document.querySelector('[data-toplu=\"onay\"]');return b?b.dataset.g:null})()")
+            if kod:
+                self.tikla(f'[data-toplu="onay"][data-g="{kod}"]')
+                time.sleep(0.2)
+            kutu["toplu_sorun"] = kod
             son = self.is_bekle(lambda: self.tikla("#kaydet"))
             sonuc = self._is_sonucu(son, "Kararlar kaydedildi")
             kararlar = pl.kararlari_oku(klasor)
-            sonuc.update({"onayli": yz and yz["id"], "geri_cekilecek": geri["id"], "liste_uzunlugu": once,
-                          "arama_suzdu": suzuldu, "yan_yana_diff": kutu["yan_yana_diff"],
+            toplu = [i for i, k in kararlar["kararlar"].items() if k.get("karar") == "onay" and k.get("toplu")]
+            kutu["toplu"] = toplu
+            sonuc.update({"onayli": yz and yz["id"], "toplu_sorun": kod, "toplu_onaylanan": toplu,
+                          "liste_uzunlugu": once, "arama_suzdu": suzuldu, "yan_yana_diff": kutu["yan_yana_diff"],
                           "onaylanan": pl.onaylanan_sayisi(pl.plani_oku(klasor), kararlar)})
-            sonuc["basarili"] = sonuc["basarili"] and suzuldu and kutu["yan_yana_diff"]
+            sonuc["basarili"] = sonuc["basarili"] and suzuldu and kutu["yan_yana_diff"] and bool(kod) and bool(toplu)
             return sonuc
         self.adim("Onay ekranı: karar, arama, yan yana diff, kaydet", onay)
 
@@ -266,11 +265,13 @@ class Senaryo:
             son = self.is_bekle(bas)
             sonuc = self._is_sonucu(son, "Aşamalara göre metrikler")
             plan = pl.plani_oku(klasor)
-            d = next(x for x in plan["degisiklikler"] if x["id"] == kutu.get("geri"))
-            sonuc.update({"asamalar": pl.asamalar(plan), "geri_cekilen_durum": d["durum"],
+            toplu = [x for x in plan["degisiklikler"] if x["id"] in (kutu.get("toplu") or [])]
+            sonuc.update({"asamalar": pl.asamalar(plan),
+                          "toplu_kaynaklari": sorted({x.get("onay_kaynagi") or "" for x in toplu}),
                           "sayilar_eslesti": self.sayilari_karsilastir(klasor, "onay sonrası")})
-            sonuc["basarili"] = (sonuc["basarili"] and sonuc["asamalar"] == ["otomatik", "onayli"]
-                                 and d["durum"] == "reddedildi" and sonuc["sayilar_eslesti"])
+            sonuc["basarili"] = (sonuc["basarili"] and sonuc["asamalar"] == ["onayli"] and toplu
+                                 and all(x["durum"] == "uygulandi" and x.get("onay_kaynagi") == "toplu" for x in toplu)
+                                 and sonuc["sayilar_eslesti"])
             return sonuc
         self.adim("Onaylı aşamayı uygula", uygula)
 

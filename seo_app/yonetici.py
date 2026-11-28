@@ -106,9 +106,10 @@ def _site_klasoru(hedefler, sonuc_kok):
 
 def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok, gunluk=None, zaman=None,
                    tarama_kancalari=None):
-    """Baslangic taramasi + degisiklik plani + otomatik asama: guven esigini gecen ve zorunlu onay
-    kuralina girmeyen degisiklikler yedek alinarak hemen yazilir ve site yeniden taranir
-    (ayarlar["oto_uygula"] False ise yazilmaz). (klasor, plan) dondurur."""
+    """Baslangic taramasi + degisiklik plani. Varsayilan olarak siteye hicbir sey yazilmaz: her degisiklik
+    onay ekraninda kullanicinin onayini bekler. ayarlar["oto_uygula"] True ise otomatik asama da calisir:
+    guven esigini gecen ve zorunlu onay kuralina girmeyen degisiklikler yedek alinarak hemen yazilir ve
+    site yeniden taranir. (klasor, plan) dondurur."""
     yaz = gunluk or (lambda m: None)
     adaptor, temel_url = hedef_dogrula(kok, temel_url, sonuc_kok)
     adresleri_denetle(hedefler, temel_url)
@@ -122,6 +123,13 @@ def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok
     yaz("Değişiklik planı hazırlanıyor (siteye henüz hiçbir şey yazılmıyor)")
     plan = duzeltme.plan_uret(rapor, bulgular, adaptor, temel_url, ayarlar.get("dil", "tr"),
                               yz_istemcisi(ayarlar, ogretme_klasoru), gunluk=yaz, esik=ayarlar.get("oto_esik"))
+    oto_uygula = bool(ayarlar.get("oto_uygula", False))
+    plan["oto_uygula"] = oto_uygula
+    if not oto_uygula:
+        # esigi gecmek onay yerine gecmez: "otomatik" isareti kalkar, guven puani bilgi olarak kalir
+        for d in plan["degisiklikler"]:
+            if d.get("onay_turu") == "otomatik":
+                d["onay_turu"] = "toplu" if d["kategori"] == "kural" else "tekil"
     plan["tarama"] = {"hedefler": hedefler, "ayarlar": {k: v for k, v in tarama_ayarlari.items() if k != "model"},
                       "ogretme_klasoru": str(ogretme_klasoru), "zaman": zaman}
     _json_yaz(klasor / "degisiklikler.json", plan)
@@ -130,9 +138,10 @@ def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok
     o = plan_ozeti(plan)
     yaz(f"Plan hazır: {o['sayilar']['kural']} kural, {o['sayilar']['yz']} YZ önerisi "
         f"({o['sayilar']['yuksek_risk']} yüksek risk), {len(plan['elle'])} elle yapılacak iş. "
-        f"{o['sayilar']['otomatik']} değişiklik güven eşiğini ({plan['esik']:.2f}) geçti ve otomatik onaylı; "
-        f"{o['sayilar']['onay_gerekli']} değişiklik onay bekliyor.")
-    if ayarlar.get("oto_uygula", True) and o["sayilar"]["otomatik"]:
+        + (f"{o['sayilar']['otomatik']} değişiklik güven eşiğini ({plan['esik']:.2f}) geçti ve otomatik onaylı; "
+           if oto_uygula else "Otomatik uygulama kapalı, siteye onaysız hiçbir şey yazılmaz; ")
+        + f"{o['sayilar']['onay_gerekli']} değişiklik onay bekliyor.")
+    if oto_uygula and o["sayilar"]["otomatik"]:
         yaz(f"Otomatik aşama: güven eşiğini geçen {o['sayilar']['otomatik']} değişiklik onay beklemeden uygulanıyor "
             "(önce tam yedek alınır)")
         # yeniden tarama arayuzun ilerleme kancalarini almaz: baslangic sonuclarinin uzerine yazmasin
@@ -168,7 +177,23 @@ def plan_ozeti(plan, oku=None):
                         "otomatik_uygulandi": sum(1 for d in plan["degisiklikler"]
                                                   if d["durum"] == "uygulandi" and d.get("asama") == "otomatik")},
             "hedef": plan["hedef"], "model": plan.get("model"), "esik": plan.get("esik"),
+            # eski planlarda alan yok: o surumlerde otomatik uygulama varsayilan olarak aciktir
+            "oto_uygula": bool(plan.get("oto_uygula", True)), "sorun_gruplari": sorun_gruplari(plan),
             "asamalar": [a["ad"] for a in plan.get("asamalar") or []], "geri_alindi": bool(plan.get("geri_alindi"))}
+
+
+def sorun_gruplari(plan):
+    """Onay bekleyen degisiklikleri sorun koduna (bulgu) gore gruplar; toplu onay bu gruplar uzerinden verilir.
+    Her grup: {"bulgu", "bulgu_aciklamasi", "toplu": [kimlik...], "tek_tek": [kimlik...]}; tek_tek olanlari
+    toplu onay kapsamaz (duzeltme.toplu_onaylanabilir_mi). Sira: plandaki ilk gorulus."""
+    gruplar = {}
+    for d in plan["degisiklikler"]:
+        if d["durum"] not in ("oneriliyor", "onay_bekliyor"):
+            continue
+        g = gruplar.setdefault(d["bulgu"], {"bulgu": d["bulgu"], "bulgu_aciklamasi": d.get("bulgu_aciklamasi") or d["bulgu"],
+                                            "toplu": [], "tek_tek": []})
+        g["toplu" if duzeltme.toplu_onaylanabilir_mi(d) else "tek_tek"].append(d["id"])
+    return list(gruplar.values())
 
 
 def kararlari_kaydet(klasor, kararlar):

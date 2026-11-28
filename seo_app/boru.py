@@ -65,7 +65,8 @@ VARSAYILAN_AYARLAR = {
     "link_siniri": 60,            # sayfa basina denetlenecek en fazla site ici baglanti
     "js_render": False,           # sayfa kurulu Chrome/Edge ile render edilip oyle denetlensin
     "ssl_zorunlu": False,         # sertifika dogrulanamazsa dogrulamasiz yeniden denenmesin
-    "oto_esik": 0.8,              # yonetici modu: guven puani bu degeri gecen duzeltmeler onaysiz uygulanir (guven.py)
+    "oto_uygula": False,          # yonetici modu: True ise guven esigini gecen duzeltmeler onaysiz uygulanir
+    "oto_esik": 0.8,              # yonetici modu: otomatik uygulama acikken onaysiz uygulanacaklarin guven esigi (guven.py)
 }
 GORSEL_DENETIM_SINIRI = 15        # sayfa basina boyutu/durumu denetlenen en fazla gorsel
 STATIK_DENETIM_SINIRI = 10        # sayfa basina onbellek basligi denetlenen en fazla stil/betik dosyasi

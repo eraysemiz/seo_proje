@@ -280,10 +280,11 @@ function suzgec(liste) {
     && (!f.guven || (f.guven === "dusuk" ? (d.guven ?? 0) < S.plan.esik : f.guven === "yuksek" ? (d.guven ?? 0) >= S.plan.esik : d.yer_tutucu))
     && (!q || [d.id, d.bulgu, d.bulgu_aciklamasi, d.dosya, d.url, d.yeni].join(" ").toLocaleLowerCase("tr").includes(q)));
 }
-const gruplama = (d) => (d.risk === "yuksek" ? "yuksek" : d.kategori);
+// seo_app.duzeltme.toplu_onaylanabilir_mi ile ayni kosul
+const topluOnaylanabilir = (d) => !(d.zorunlu_onay || d.yer_tutucu || d.risk === "yuksek");
 function kararIsaret(d) {
-  const k = (S.secimler[d.id] || {}).karar;
-  if (k === "onay") return `<span class="karar-isaret onay">Onay</span>`;
+  const s = S.secimler[d.id] || {}, k = s.karar;
+  if (k === "onay") return `<span class="karar-isaret onay">${s.toplu ? "Toplu onay" : "Onay"}</span>`;
   if (k === "ret") return `<span class="karar-isaret ret">${d.durum === "uygulandi" ? "Geri çekilecek" : "Ret"}</span>`;
   return "";
 }
@@ -296,26 +297,45 @@ function satirHtml(d) {
     <span class="kimlik">${d.id}</span><span class="baslik">${e(d.bulgu_aciklamasi || d.bulgu)}</span><span>${guvenRozet(d)}</span>
     <span class="alt"><span>${e(d.dosya)}</span>${d.yer_tutucu ? `<span class="rozet uyari">doğrulanmalı</span>` : ""}${d.risk === "yuksek" ? `<span class="rozet kotu">yüksek risk</span>` : ""}<span class="bosluk"></span>${kararIsaret(d)}</span></button>`;
 }
+// ayni sorun kodunun (bulgu) onerileri bir grupta; YZ gruplari once, sonra kural gruplari, plandaki sirayla
+function sorunGruplari(liste) {
+  const gruplar = new Map();
+  for (const d of liste) {
+    if (!gruplar.has(d.bulgu)) gruplar.set(d.bulgu, []);
+    gruplar.get(d.bulgu).push(d);
+  }
+  const yzVar = (x) => x.some((d) => d.kategori === "yz");
+  return [...gruplar.entries()].sort((a, b) => yzVar(b[1]) - yzVar(a[1]));
+}
 function kuyrukCiz() {
   const p = S.plan, k = $("#kuyruk-liste"); if (!k) return;
   const liste = suzgec(sekmeListesi(p)[S.sekme] || []);
-  const adlar = { yuksek: "Yüksek risk", ...p.kategoriler };
-  const gruplar = ["yuksek", "yz", "kural"].map((g) => [g, liste.filter((d) => gruplama(d) === g)]).filter(([, x]) => x.length);
+  const gruplar = sorunGruplari(liste);
   const acik = !p.kilitli && S.sekme === "bekleyen";
-  k.innerHTML = gruplar.length ? gruplar.map(([g, x]) => `<div class="grup-baslik"><span>${e(adlar[g] || g)} (${x.length})</span>
-      ${acik && g !== "yuksek" ? `<span><button class="btn" data-toplu="onay" data-g="${g}" title="Bu gruptaki görünen, tek tek onay gerektirmeyen önerileri onayla">Tümünü onayla</button> <button class="btn" data-toplu="ret" data-g="${g}">Reddet</button></span>` : ""}</div>${x.map(satirHtml).join("")}`).join("")
+  k.innerHTML = gruplar.length ? gruplar.map(([g, x]) => {
+    const toplu = x.filter(topluOnaylanabilir).length, tek = x.length - toplu;
+    const kategori = [...new Set(x.map((d) => p.kategoriler[d.kategori] || d.kategori))].join(", ");
+    return `<div class="grup-baslik" title="${e(g)} · ${e(kategori)}"><span>${e(x[0].bulgu_aciklamasi || g)} (${x.length})${tek ? ` <span class="rozet uyari" title="Toplu onaya girmez: her zaman onay isteyen, yer tutuculu ya da yüksek riskli">${tek} tek tek</span>` : ""}</span>
+      ${acik ? `<span>${toplu ? `<button class="btn" data-toplu="onay" data-g="${e(g)}" title="Bu sorunun görünen ${toplu} önerisini topluca onayla">Tümünü onayla</button> ` : ""}<button class="btn" data-toplu="ret" data-g="${e(g)}" title="Bu sorunun görünen önerilerini reddet">Reddet</button></span>` : ""}</div>${x.map(satirHtml).join("")}`;
+  }).join("")
     : `<div class="bos" style="margin:14px;border:0"><h2>${S.sekme === "bekleyen" ? "Bekleyen öneri yok" : "Burada kayıt yok"}</h2><p>${S.filtre.ara || S.filtre.kategori || S.filtre.risk || S.filtre.guven ? "Filtrelere uyan öneri bulunamadı." : ""}</p></div>`;
   $$(".satir", k).forEach((b) => { b.onclick = () => sec(b.dataset.id); });
-  $$("[data-toplu]", k).forEach((b) => { b.onclick = () => topluKarar(liste.filter((d) => gruplama(d) === b.dataset.g), b.dataset.toplu); });
+  $$("[data-toplu]", k).forEach((b) => { b.onclick = () => topluKarar(liste.filter((d) => d.bulgu === b.dataset.g), b.dataset.toplu); });
 }
 function topluKarar(liste, karar) {
   let atlanan = 0;
   for (const d of liste) {
-    if (karar === "onay" && (d.zorunlu_onay || d.yer_tutucu)) { atlanan++; continue; }
-    S.secimler[d.id] = { ...S.secimler[d.id], karar };
+    const once = S.secimler[d.id] || {};
+    if (karar === "onay") {
+      if (!topluOnaylanabilir(d)) { atlanan++; continue; }
+      if (once.karar === "onay") continue;             // tek tek verilmis onay toplu onaya donusmez
+      S.secimler[d.id] = { ...once, karar, toplu: true };
+    } else {
+      S.secimler[d.id] = { ...once, karar, toplu: false };
+    }
   }
   S.kirli = true; kuyrukCiz(); ayrintiCiz(); altCiz();
-  if (atlanan) uyari("Tek tek onay gerekir", `${atlanan} öneri atlandı: yer tutucu içeriyor ya da her zaman tek tek onay istiyor.`);
+  if (atlanan) uyari("Tek tek onay gerekir", `${atlanan} öneri atlandı: her zaman tek tek onay istiyor, yer tutucu içeriyor ya da yüksek riskli.`);
 }
 function sec(id) {
   S.secili = id; kuyrukCiz(); ayrintiCiz();
@@ -367,9 +387,9 @@ function ayrintiCiz() {
     ${d.diff ? diffHtml(d.diff) : `<p class="soluk" style="margin-top:10px">Bu öneri için diff yok.</p>`}`;
   const kisayol = (fn) => { fn(); S.kirli = true; kuyrukCiz(); ayrintiCiz(); altCiz(); };
   const b = (id, fn) => { const x = document.getElementById(id); if (x) x.onclick = () => kisayol(fn); };
-  b("k-onay", () => { s.karar = "onay"; });
-  b("k-ret", () => { s.karar = "ret"; });
-  b("k-temizle", () => { s.karar = null; });
+  b("k-onay", () => { s.karar = "onay"; s.toplu = false; });
+  b("k-ret", () => { s.karar = "ret"; s.toplu = false; });
+  b("k-temizle", () => { s.karar = null; s.toplu = false; });
   const n = $("#k-neden"); if (n) n.onchange = () => { s.neden = n.value || null; S.kirli = true; altCiz(); };
   const r = $("#k-risk"); if (r) r.onchange = () => { s.risk = r.checked; S.kirli = true; altCiz(); };
   const dg = $("#k-deger"); if (dg) dg.oninput = () => { s.deger = dg.value; S.kirli = true; altCiz(); };
@@ -379,7 +399,7 @@ function altCiz() {
   const p = S.plan;
   const v = Object.values(S.secimler);
   const uygulaAcik = !p.kilitli && !S.kirli && (p.onaylar_var || p.otomatik_var);
-  k.innerHTML = `<span class="soluk">${v.filter((x) => x.karar === "onay").length} onay · ${v.filter((x) => x.karar === "ret").length} ret${S.kirli ? " · <b style='color:var(--warning);font-weight:500'>kaydedilmemiş kararlar var</b>" : ""}</span>
+  k.innerHTML = `<span class="soluk">${v.filter((x) => x.karar === "onay").length} onay (${v.filter((x) => x.karar === "onay" && x.toplu).length} toplu) · ${v.filter((x) => x.karar === "ret").length} ret${S.kirli ? " · <b style='color:var(--warning);font-weight:500'>kaydedilmemiş kararlar var</b>" : ""}</span>
     <span class="bosluk"></span>
     <label class="onay-kutu" title="Tek tek onay gerektirmeyen tüm kural düzeltmelerini onayla"><input type="checkbox" id="kural-hepsi" ${S.kuralHepsi ? "checked" : ""} ${p.kilitli ? "disabled" : ""}>Kural düzeltmelerinin tümünü onayla</label>
     <button class="btn" id="kaydet" data-is ${p.kilitli || !S.kirli ? "data-kapali disabled" : ""} title="Kararları kaydet (Ctrl+S)">Kararları kaydet</button>
@@ -421,7 +441,7 @@ EKRANLAR.onay = async function () {
   const l = sekmeListesi(p), f = S.filtre;
   const elleMi = S.sekme === "elle";
   sayfa.innerHTML = `<div class="onay-ust">
-      <div class="baslik-satiri"><div><h1>Onay</h1><div class="alt">${e(p.bilgi.site)} · ${e(p.bilgi.zaman)} · güven eşiği ${guvenMetni(p.esik)}${p.kilitli ? " · bu plan kilitli, kararlar yalnızca görüntülenir" : ""}</div></div></div>
+      <div class="baslik-satiri"><div><h1>Onay</h1><div class="alt">${e(p.bilgi.site)} · ${e(p.bilgi.zaman)} · ${p.oto_uygula ? `otomatik uygulama açık, güven eşiği ${guvenMetni(p.esik)}` : "her değişiklik onay ister; aynı sorunun önerileri topluca onaylanabilir"}${p.kilitli ? " · bu plan kilitli, kararlar yalnızca görüntülenir" : ""}</div></div></div>
       <div class="sekmeler" role="tablist">
         ${[["bekleyen", "Bekleyen", l.bekleyen.length], ["uygulanan", "Uygulanan", l.uygulanan.length], ["diger", "Geçersiz ve diğer", l.diger.length], ["elle", "Elle düzeltilir", p.elle.length]].map(([k, a, n]) => `<button role="tab" data-sekme="${k}" aria-selected="${S.sekme === k}">${a}<span class="sayi">${n}</span></button>`).join("")}
       </div></div>
@@ -596,8 +616,9 @@ EKRANLAR.ayarlar = async function () {
     ${bol("Dil modeli", "Yalnızca bu makinedeki LM Studio kullanılır.", alan("lm_url", "LM Studio adresi") + alan("sohbet_modeli", "Varsayılan sohbet modeli") + alan("gomme_modeli", "Varsayılan gömme modeli"))}
     ${bol("Varsayılan site", "Analiz ekranında hazır gelir.", alan("site_url", "Site adresi") + alan("site_koku", "Site kök klasörü"))}
     ${bol("Yerel sunucular", "Yalnızca 127.0.0.1'de çalışır.", alan("test_portu", "Test sitesi portu") + alan("web_portu", "Tarayıcı arayüzü portu") + `<div class="eylemler" style="justify-content:flex-start"><button class="btn" id="a-web-baslat" ${d.web ? "disabled" : ""}>${ikon("play")}Tarayıcı arayüzünü başlat</button><button class="btn" id="a-web-durdur" ${d.web_bizim ? "" : "disabled"}>${ikon("square")}Durdur</button><button class="btn" id="a-web-ac" ${d.web ? "" : "disabled"}>${ikon("external-link")}Aç</button></div>`)}
-    ${bol("Görünüm ve ses", "", `<div class="bolumlu" role="group" aria-label="Tema"><button id="a-acik" aria-pressed="${S.tema === "acik"}">Açık</button><button id="a-koyu" aria-pressed="${S.tema === "koyu"}">Koyu</button></div><label class="onay-kutu"><input type="checkbox" id="a-ses" ${a.ses ? "checked" : ""}>İş bitince, hata olunca ses çal</label>`)}`;
-  const kaydetVeri = () => { const v = {}; for (const k of ["proje_koku", "lm_url", "sohbet_modeli", "gomme_modeli", "site_url", "site_koku", "test_portu", "web_portu"]) v[k] = document.getElementById("a-" + k).value; v.ses = $("#a-ses").checked; return v; };
+    ${bol("Görünüm ve ses", "", `<div class="bolumlu" role="group" aria-label="Tema"><button id="a-acik" aria-pressed="${S.tema === "acik"}">Açık</button><button id="a-koyu" aria-pressed="${S.tema === "koyu"}">Koyu</button></div><label class="onay-kutu"><input type="checkbox" id="a-ses" ${a.ses ? "checked" : ""}>İş bitince, hata olunca ses çal</label>`)}
+    ${bol("Yönetici modu", "Kapalıyken siteye onay verilmeyen hiçbir değişiklik yazılmaz.", `<label class="onay-kutu genis" title="Açıksa güven eşiğini geçen düzeltmeler tarama sonunda onay beklemeden siteye yazılır"><input type="checkbox" id="a-oto_uygula" ${a.oto_uygula ? "checked" : ""}>Güven eşiğini geçen düzeltmeleri onaysız uygula</label>`)}`;
+  const kaydetVeri = () => { const v = {}; for (const k of ["proje_koku", "lm_url", "sohbet_modeli", "gomme_modeli", "site_url", "site_koku", "test_portu", "web_portu"]) v[k] = document.getElementById("a-" + k).value; v.ses = $("#a-ses").checked; v.oto_uygula = $("#a-oto_uygula").checked; return v; };
   $("#a-kaydet").onclick = () => dene(async () => { const r = await api("/api/ayarlar", kaydetVeri()); S.ayar = r.ayar; S.ayarHatalari = []; S.form = null; ciz(); });
   $("#a-varsayilan").onclick = async () => { const proje = $("#a-proje_koku").value; S.ayar = { ...S.varsayilan, proje_koku: proje }; ciz(); };
   $("#a-gozat").onclick = () => klasorSec((v) => { $("#a-proje_koku").value = v; });

@@ -138,13 +138,17 @@ Doğruluk iyileştirmesinden (`dogruluk-iyilestirme` dalı) sonra standart modda
 (charset, render'ı engelleyen betik, URL'de büyük harf, yumuşak 404, sitemap'te yönlendirme) ve yeni
 puanlama geçerlidir. Önceki taramalarla puanlar doğrudan karşılaştırılamaz.
 
-**Yönetici modu (Mod 1)** admin erişimimiz olan siteler içindir. Akış üç aşamalıdır:
+**Yönetici modu (Mod 1)** admin erişimimiz olan siteler içindir. Kullanıcı onayı verilmeyen hiçbir
+değişiklik siteye yazılmaz. Akış:
 
-1. **Başlangıç:** analiz → değişiklik planı.
-2. **Otomatik düzeltmeler:** güven eşiğini geçen ve her zaman onay isteyen kurallara girmeyen
-   değişiklikler tarama biter bitmez, onay beklemeden yazılır (önce tam yedek); site yeniden taranır.
-3. **Onaylı düzeltmeler:** onay ekranında onaylanan, düzenlenen ya da reddedilen değişiklikler
-   uygulanır; otomatik yazılmış bir değişiklik reddedilirse geri çekilir; site yeniden taranır.
+1. **Başlangıç:** analiz → değişiklik planı. Siteye hiçbir şey yazılmaz.
+2. **Onaylı düzeltmeler:** onay ekranında onaylanan, düzenlenen ya da reddedilen değişiklikler
+   uygulanır (önce tam yedek); site yeniden taranır. Aynı sorunun (sorun kodu) önerileri gruplanır ve
+   topluca onaylanabilir. Toplu onay şunları kapsamaz, bunlar tek tek onaylanır: her zaman onay
+   isteyenler, yer tutuculular ve yüksek riskliler.
+3. **İsteğe bağlı otomatik düzeltmeler:** yalnızca açıkça istenirse (`yonet.py tara --oto-uygula`,
+   masaüstü Ayarlar → Yönetici modu) güven eşiğini geçen değişiklikler tarama biter bitmez onaysız
+   yazılır; onay ekranında reddedilirse onaylı aşamada geri çekilir. Varsayılan olarak kapalıdır.
 
 Rapor üç aşamayı yan yana gösterir. Geri alma tüm aşamaları birlikte geri alır.
 
@@ -189,9 +193,10 @@ Rapor üç aşamayı yan yana gösterir. Geri alma tüm aşamaları birlikte ger
     en fazla 0,70'tir. Yeniden deneme, önerideki kelimelerin kaynakta geçmeme oranı ve bilgi tabanının
     okunamaması (öneri yönergesiz üretildi; neden öneriye yazılır) puanı düşürür.
 
-  **Eşiği** (`oto_esik`, varsayılan 0,8; `--esik`, web formu, masaüstü) geçen değişiklikler otomatik
-  aşamada onaysız yazılır ve onay ekranında reddedilebilir (geri çekilir); altındakiler onay ister. Şunlar güven ne olursa olsun her zaman
-  onaya düşer: `[doğrulanmalı]` yer tutuculu içerik, sayfayı canonical ile başka sayfaya bağlayıp
+  Güven puanı onay ekranında bilgi olarak gösterilir; onay yerine geçmez. Yalnızca otomatik uygulama
+  açıkken (`oto_uygula`, varsayılan kapalı) **eşiği** (`oto_esik`, varsayılan 0,8; `--esik`) geçen
+  değişiklikler otomatik aşamada onaysız yazılır. Şunlar güven ne olursa olsun her zaman tek tek
+  onaylanır ve toplu onaya girmez: `[doğrulanmalı]` yer tutuculu içerik, sayfayı canonical ile başka sayfaya bağlayıp
   dizinden düşüren birleştirme, noindex/nofollow/Disallow ekleyen ve büyük bir içerik bloğunu silen
   değişiklikler. Onay ekranı güven puanını ve nedenini gösterir. Eşiğin altındaki yüksek riskli
   öneriler ayrıca risk onayı ister. Otomatik uygulananlar da aynı yedek, günlük, diff ve geri alma
@@ -232,10 +237,11 @@ Arayüzde mod formun ilk adımında seçilir; yönetici modunda kök klasör, te
 istenir. Komut satırından:
 
 ```
-py yonet.py tara --kok test_sitesi/site --url http://127.0.0.1:8080/ --model qwen/qwen3.5-9b [--esik 0.8] [--oto-uygulama-yok]
-                                   # plan + otomatik aşama (eşiği geçenler yazılır, site yeniden taranır)
-py yonet.py onizle sonuclar/127.0.0.1/sonuc_<tarih_saat> [--diff]   # güven puanları ve onay bekleyenler
-py yonet.py onayla <klasör> --onay D021 D030 --riski-kabul D030 --ret D033 --duzenle "D021=Yeni başlık | Site" [--esik 0.9]
+py yonet.py tara --kok test_sitesi/site --url http://127.0.0.1:8080/ --model qwen/qwen3.5-9b [--oto-uygula [--esik 0.8]]
+                                   # plan; siteye yazmaz (--oto-uygula: eşiği geçenleri onaysız yazar)
+py yonet.py onizle sonuclar/127.0.0.1/sonuc_<tarih_saat> [--diff]   # sorun grupları, güven puanları, onay bekleyenler
+py yonet.py onayla <klasör> --sorun gorsel_alt_yok --onay D021 D030 --riski-kabul D030 --ret D033 --duzenle "D021=Yeni başlık | Site"
+                                   # --sorun: o sorunun bekleyen önerilerini topluca onaylar
 py yonet.py uygula <klasör>        # onaylı aşama + yeniden tarama + üç aşamalı rapor
 py yonet.py geri-al sonuclar/127.0.0.1 [--tekrar-tara]   # tüm aşamaları geri al
 ```

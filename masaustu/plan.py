@@ -112,8 +112,14 @@ def baslangic_secimleri(plan, onceki):
     for d in plan["degisiklikler"]:
         k = onceki["kararlar"].get(d["id"]) or {}
         secimler[d["id"]] = {"karar": k.get("karar"), "risk": bool(k.get("risk_onay")),
-                             "deger": k.get("deger"), "neden": k.get("neden")}
+                             "deger": k.get("deger"), "neden": k.get("neden"), "toplu": bool(k.get("toplu"))}
     return secimler
+
+
+def toplu_onaylanabilir_mi(d):
+    """seo_app.duzeltme.toplu_onaylanabilir_mi ile ayni kosul: her zaman onay isteyenler, yer tutuculular ve
+    yuksek riskliler toplu onaya girmez, tek tek onaylanir."""
+    return not (d.get("zorunlu_onay") or d.get("yer_tutucu") or d.get("risk") == "yuksek")
 
 
 def esik(plan, kararlar=None):
@@ -129,9 +135,9 @@ def otomatik_mi(d, esik_degeri):
 
 
 def toplu_onayli(d, kural_hepsi):
-    """duzeltme.kararlari_coz ile ayni kosul: 'tumunu onayla' yalnizca zorunlu onayi olmayan kural
+    """duzeltme.onay_kaynagi ile ayni kosul: 'kural duzeltmelerinin tumu' yalnizca toplu onaylanabilir kural
     duzeltmelerini kapsar."""
-    return bool(kural_hepsi) and d["kategori"] == "kural" and not d.get("zorunlu_onay")
+    return bool(kural_hepsi) and d["kategori"] == "kural" and toplu_onaylanabilir_mi(d)
 
 
 def geri_cekilecek_sayisi(plan, kararlar):
@@ -143,16 +149,18 @@ def geri_cekilecek_sayisi(plan, kararlar):
 def onaylanan_sayisi(plan, kararlar):
     """Kaydedilmis kararlara gore onayli asamada yeni yazilacak degisiklik sayisi (duzeltme.kararlari_coz'un
     onay kosullari; duzenlenen degerin dogrulamasi uygulama aninda yapilir). Otomatik asamada zaten
-    yazilmis olanlar sayilmaz."""
-    sayi, e = 0, esik(plan, kararlar)
+    yazilmis olanlar sayilmaz. Onayli asamada guven esigi onay yerine gecmez."""
+    sayi = 0
     for d in plan["degisiklikler"]:
         k = kararlar["kararlar"].get(d["id"]) or {}
         if d["durum"] in ("gecersiz", "uygulandi") or k.get("karar") == "ret":
             continue
-        oto = otomatik_mi(d, e)
-        if not (k.get("karar") == "onay" or oto or toplu_onayli(d, kararlar["kural_hepsi"])):
+        if k.get("karar") == "onay":
+            if k.get("toplu") and not toplu_onaylanabilir_mi(d):
+                continue
+        elif not toplu_onayli(d, kararlar["kural_hepsi"]):
             continue
-        if d["risk"] == "yuksek" and not k.get("risk_onay") and not oto:
+        if d["risk"] == "yuksek" and not k.get("risk_onay"):
             continue
         sayi += 1
     return sayi
@@ -164,7 +172,7 @@ def onay_argumanlari(plan, onceki, secimler, kural_hepsi):
     yonet.py onceki kararlarin uzerine ekler; bu yuzden ekranda geri cekilen bir onay (ya da
     kapatilan 'tumunu onayla') ret olarak gonderilir. Verilmis bir risk onayi komut satirindan geri
     alinamaz; boyle bir durumda kullanici uyarilir (oneriyi reddetmek her zaman mumkundur)."""
-    onay, ret, risk, duzenle, uyarilar = [], [], [], [], []
+    onay, toplu, ret, risk, duzenle, uyarilar = [], [], [], [], [], []
     for d in plan["degisiklikler"]:
         if d["durum"] == "gecersiz":
             continue
@@ -173,7 +181,8 @@ def onay_argumanlari(plan, onceki, secimler, kural_hepsi):
         k = onceki["kararlar"].get(i) or {}
         karar = s.get("karar")
         if karar == "onay":
-            onay.append(i)
+            # grup onayi --toplu-onay ile gider (kalibrasyona girmez); tek tek verilmis onay --onay ile
+            (toplu if s.get("toplu") and toplu_onaylanabilir_mi(d) else onay).append(i)
             if d["risk"] == "yuksek":
                 if s.get("risk"):
                     risk.append(i)
@@ -191,7 +200,8 @@ def onay_argumanlari(plan, onceki, secimler, kural_hepsi):
         elif toplu_onayli(d, onceki["kural_hepsi"]) and not kural_hepsi:
             ret.append(i)                    # 'tumunu onayla' kapatildi; yonet.py bu bayragi geri almaz
     argumanlar = ["--kural-hepsi"] if kural_hepsi else []
-    for bayrak, liste in (("--onay", onay), ("--ret", ret), ("--riski-kabul", risk), ("--duzenle", duzenle)):
+    for bayrak, liste in (("--toplu-onay", toplu), ("--onay", onay), ("--ret", ret), ("--riski-kabul", risk),
+                          ("--duzenle", duzenle)):
         if liste:
             argumanlar += [bayrak, *liste]
     return argumanlar, uyarilar

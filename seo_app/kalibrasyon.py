@@ -63,7 +63,7 @@ def _alan_ozeti(dogru, n, kaynaklar):
 
 def hesapla(etiketler=(), geri_bildirimler=()):
     """etiketler: {"alan", "etiket"} (etiket: dogru/kismen/yanlis); geri_bildirimler: {"alan", "karar"}
-    (karar: onay/duzenle/ret/otomatik). Alan basina ozet dondurur."""
+    (karar: onay/duzenle/ret/toplu/otomatik; toplu ve otomatik sayilmaz). Alan basina ozet dondurur."""
     sayac = {}
     for e in etiketler:
         if e.get("etiket") in ("dogru", "kismen", "yanlis") and e.get("alan"):

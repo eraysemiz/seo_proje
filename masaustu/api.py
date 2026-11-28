@@ -68,7 +68,10 @@ def plan_verisi(klasor):
             "kilitli": pl.kilitli_mi(plan), "esik": pl.esik(plan, onceki), "ozet": pl.rapor_ozeti(klasor),
             "kategoriler": pl.KATEGORI_ADI, "bulgu_durum_adi": pl.BULGU_DURUM_ADI,
             "onaylar_var": (Path(klasor) / "onaylar.json").exists(),
-            "otomatik_var": any(d.get("onay_turu") == "otomatik" for d in plan["degisiklikler"]),
+            # otomatik asamada yazilmis degisiklik var mi (onayli asama bunlari reddedilirse geri ceker)
+            "otomatik_var": any(d["durum"] == "uygulandi" and d.get("asama") == "otomatik"
+                                for d in plan["degisiklikler"]),
+            "oto_uygula": bool(plan.get("oto_uygula", True)),
             "rapor_var": (Path(klasor) / "yonetici_raporu.html").exists()}
 
 

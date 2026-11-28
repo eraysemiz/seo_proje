@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """Yonetici modu (Mod 1) komut satiri: admin erisimi olan siteyi tara, onerileri onayla, uygula, geri al.
 
-Akis (uc asama: baslangic -> otomatik duzeltmeler -> onayli duzeltmeler):
+Akis (baslangic -> onayli duzeltmeler; istege bagli otomatik asama araya girer):
     py yonet.py tara --kok test_sitesi/site --url http://127.0.0.1:8080/ [--model qwen/qwen3.5-9b]
-        # plan + otomatik asama: guven esigini gecenler yedek alinarak hemen yazilir, site yeniden taranir
+        # tarama + plan; siteye hicbir sey yazilmaz. --oto-uygula ile guven esigini gecenler onaysiz yazilir
     py yonet.py onizle sonuclar/127.0.0.1/sonuc_<tarih_saat> [--diff]
-    py yonet.py onayla <klasor> --kural-hepsi --onay D012 D015 --riski-kabul D015 --ret D020 \
-                                --duzenle "D013=Yeni başlık metni | Çaylıbahçe"
+    py yonet.py onayla <klasor> --sorun gorsel_alt_yok title_uzun --onay D012 D015 --riski-kabul D015 \
+                                --ret D020 --duzenle "D013=Yeni başlık metni | Çaylıbahçe"
     py yonet.py uygula <klasor>            # onayli asama: onaylananlar yazilir, site yeniden taranir, rapor
     py yonet.py geri-al sonuclar/127.0.0.1 [--tekrar-tara]   # tum asamalari geri al (hash dogrulamali)
 
-Onay kurallari: her degisikligin bir guven puani vardir (seo_app/guven.py). Esigi (--esik, varsayilan
-0.8) gecenler tarama sonunda onay beklemeden uygulanir (--oto-uygulama-yok ile kapatilir); onay ekraninda
---ret ile reddedilirlerse onayli asamada geri cekilirler. Esigin altindakiler ve her zaman onay isteyenler
-([doğrulanmalı] yer tutucusu, canonical ile birlestirme, indekslemeyi kapatan yonergeler) kimlikleriyle
---onay ister; yuksek riskli olanlar ayrica --riski-kabul ister. "Kural çözer" grubu --kural-hepsi ile
-toplu onaylanabilir; her zaman onay isteyenler bu toplu onaya girmez. Onay verilmeyen (otomatik ya da elle) hicbir degisiklik siteye yazilmaz.
+Onay kurallari: varsayilan olarak her degisiklik kullanici onayi ister; onay verilmeyen hicbir degisiklik
+siteye yazilmaz. Ayni sorunun (sorun kodu, ör. gorsel_alt_yok) onerileri --sorun ile topluca onaylanir;
+"Kural çözer" grubunun tamami --kural-hepsi ile. Toplu onay su onerileri KAPSAMAZ, bunlar kimlikleriyle
+--onay ister: her zaman onay isteyenler ([doğrulanmalı] yer tutucusu, canonical ile birlestirme,
+indekslemeyi kapatan yonergeler) ve yuksek riskliler (bunlar ayrica --riski-kabul ister). Topluca
+onaylanan model onerileri kalibrasyona ve few-shot orneklerine girmez (tek tek incelenmedi).
+Her degisikligin bir guven puani vardir (seo_app/guven.py); yalnizca --oto-uygula verilirse esigi (--esik,
+varsayilan 0.8) gecenler tarama sonunda onaysiz yazilir ve onay ekraninda --ret ile geri cekilebilir.
 """
 import argparse
 import json
@@ -24,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from seo_app import duzeltme
 from seo_app import kategoriler as kat
 from seo_app import yonetici
 from seo_app.boru import VARSAYILAN_AYARLAR
@@ -43,7 +46,7 @@ def komut_tara(a):
                "bekleme_sn": a.bekleme, "dil": a.dil, "model": a.model, "embed_model": a.embed_model}
     if a.esik is not None:
         ayarlar["oto_esik"] = a.esik
-    ayarlar["oto_uygula"] = not a.oto_uygulama_yok
+    ayarlar["oto_uygula"] = bool(a.oto_uygula)
     if a.lm_url:
         ayarlar["url"] = a.lm_url
     if a.model:
@@ -61,7 +64,8 @@ def komut_tara(a):
     print("\nÖnizleme:", klasor / "onizleme.diff")
     if (klasor / "yonetici_raporu.json").exists():
         _asama_ozeti_yaz(json.loads((klasor / "yonetici_raporu.json").read_text(encoding="utf-8")))
-    print("\nSonraki adım: py yonet.py onayla", _goreli(klasor), "--onay <ID ...> [--riski-kabul <ID ...>] [--ret <ID ...>]")
+    print("\nSonraki adım: py yonet.py onayla", _goreli(klasor),
+          "[--sorun <SORUN KODU ...>] [--onay <ID ...>] [--riski-kabul <ID ...>] [--ret <ID ...>]")
     print("        sonra: py yonet.py uygula", _goreli(klasor), " (onaylı aşama)")
     return 0
 
@@ -79,7 +83,16 @@ def _ozet_yaz(plan, ayrinti=True):
     print(f"\nPlan: {s['kural']} Kural çözer · {s['yz']} YZ önerir ({s['yuksek_risk']} yüksek risk) · "
           f"{len(o['elle'])} Elle düzeltilir · {s['gecersiz']} doğrulamadan geçmeyen · {s['yer_tutucu']} yer tutuculu")
     if o.get("esik") is not None:
-        print(f"Güven eşiği {o['esik']:.2f}: {s['otomatik']} değişiklik otomatik onaylı, {s['onay_gerekli']} onay bekliyor")
+        if plan.get("oto_uygula", True):
+            print(f"Güven eşiği {o['esik']:.2f}: {s['otomatik']} değişiklik otomatik onaylı, {s['onay_gerekli']} onay bekliyor")
+        else:
+            print(f"Otomatik uygulama kapalı: {s['onay_gerekli']} değişiklik onay bekliyor")
+    gruplar = yonetici.sorun_gruplari(plan)
+    if gruplar:
+        print("\nOnay bekleyen sorun grupları (--sorun KOD ile topluca onaylanır):")
+        for g in gruplar:
+            tek = f" + {len(g['tek_tek'])} tek tek onaylanacak ({' '.join(g['tek_tek'])})" if g["tek_tek"] else ""
+            print(f"  {g['bulgu']:<28} {len(g['toplu'])} öneri{tek} · {g['bulgu_aciklamasi']}")
     if not ayrinti:
         return
     for kategori in ("kural", "yz"):
@@ -142,16 +155,35 @@ def komut_onayla(a):
         kararlar["kural_hepsi"] = True
     if a.esik is not None:
         kararlar["esik"] = a.esik
+    gruplar = {g["bulgu"]: g for g in yonetici.sorun_gruplari(plan)}
+    toplu, atlanan = list(a.toplu_onay or []), []
+    for kod in a.sorun or []:
+        if kod not in gruplar:
+            raise yonetici.YoneticiHatasi("Onay bekleyen öneri olmayan sorun kodu: " + kod +
+                                          (" (bekleyenler: " + ", ".join(gruplar) + ")" if gruplar else ""))
+        toplu += gruplar[kod]["toplu"]
+        atlanan += gruplar[kod]["tek_tek"]
+    for i in toplu:
+        if i not in ids:
+            raise yonetici.YoneticiHatasi("Bilinmeyen değişiklik kimliği: " + i)
+        if not duzeltme.toplu_onaylanabilir_mi(ids[i]):
+            atlanan.append(i)
+            continue
+        k = tek.setdefault(i, {})
+        if k.get("karar") != "onay":             # tek tek verilmis onay toplu onaya donusmez
+            k.update({"karar": "onay", "toplu": True})
     for i in a.onay or []:
         if i not in ids:
             raise yonetici.YoneticiHatasi("Bilinmeyen değişiklik kimliği: " + i)
         tek.setdefault(i, {})["karar"] = "onay"
+        tek[i].pop("toplu", None)
     for ifade in a.ret or []:
         # KIMLIK ya da KIMLIK=ret nedeni; neden ogrenme dongusune (geri_bildirim.jsonl) yazilir
         i, _, neden = ifade.partition("=")
         if i not in ids:
             raise yonetici.YoneticiHatasi("Bilinmeyen değişiklik kimliği: " + i)
         tek[i] = {"karar": "ret", **({"neden": neden.strip()} if neden.strip() else {})}
+    atlanan = [i for i in dict.fromkeys(atlanan) if (tek.get(i) or {}).get("karar") is None]
     for i in a.riski_kabul or []:
         if i not in ids:
             raise yonetici.YoneticiHatasi("Bilinmeyen değişiklik kimliği: " + i)
@@ -165,7 +197,13 @@ def komut_onayla(a):
     yuksek = [i for i, k in tek.items() if k.get("karar") == "onay" and ids[i]["risk"] == "yuksek" and not k.get("risk_onay")]
     print("Kararlar kaydedildi:", yol)
     print(f"  Kural çözer: {'tümü onaylı' if kararlar.get('kural_hepsi') else 'tek tek'} · onay {sum(k.get('karar') == 'onay' for k in tek.values())}"
+          f" (toplu {sum(k.get('karar') == 'onay' and bool(k.get('toplu')) for k in tek.values())})"
           f" · ret {sum(k.get('karar') == 'ret' for k in tek.values())} · düzenleme {sum('deger' in k for k in tek.values())}")
+    if atlanan:
+        print("  Toplu onaya girmeyen, tek tek onaylanması gereken öneriler (--onay KIMLIK):")
+        for i in atlanan:
+            d = ids[i]
+            print(f"    {i} {d['bulgu']}: " + (d.get("zorunlu_onay") or ("yer tutucu var" if d.get("yer_tutucu") else "yüksek risk")))
     if yuksek:
         print("  UYARI: Şu yüksek riskli önerilere risk onayı verilmedi, uygulanmayacak:", ", ".join(yuksek))
         for i in yuksek:
@@ -179,7 +217,7 @@ def komut_uygula(a):
     if yol.exists():
         kararlar = json.loads(yol.read_text(encoding="utf-8"))
     else:
-        print("Onay kaydı yok: onaylı aşamada yalnızca (henüz yazılmamışsa) güven eşiğini geçenler uygulanır.")
+        print("Onay kaydı yok: onay verilmediği için siteye hiçbir değişiklik yazılmayacak.")
         kararlar = {"kural_hepsi": False, "kararlar": {}}
     return _uygula(a.klasor, kararlar, tekrar_tara=not a.tekrar_tarama_yok)
 
@@ -242,7 +280,7 @@ def komut_geri_al(a):
 def main():
     ap = argparse.ArgumentParser(description="SEO Denetim Aracı — yönetici modu (siteye yazar)")
     alt = ap.add_subparsers(dest="komut", required=True)
-    t = alt.add_parser("tara", help="siteyi tara, plan üret, güven eşiğini geçenleri uygula")
+    t = alt.add_parser("tara", help="siteyi tara ve değişiklik planı üret (siteye onaysız yazmaz)")
     t.add_argument("--kok", required=True, help="sitenin kök klasörü (yazma yalnızca bu klasöre yapılır)")
     t.add_argument("--url", required=True, help="sitenin temel adresi, ör. http://127.0.0.1:8080/")
     t.add_argument("--adres", nargs="*", help="taramaya başlanacak adresler (varsayılan: temel adres)")
@@ -253,22 +291,24 @@ def main():
     t.add_argument("--derinlik", type=int, default=6)
     t.add_argument("--bekleme", type=float, default=0.0)
     t.add_argument("--dil", default="tr")
-    t.add_argument("--esik", type=float, help="otomatik onay güven eşiği 0-1 (varsayılan "
+    t.add_argument("--esik", type=float, help="--oto-uygula ile onaysız yazılacakların güven eşiği 0-1 (varsayılan "
                                              + str(VARSAYILAN_AYARLAR["oto_esik"]) + ")")
-    t.add_argument("--oto-uygulama-yok", action="store_true",
-                   help="güven eşiğini geçenleri tarama sonunda uygulama (hepsi onay ekranına kalır)")
-    t.add_argument("--oto-uygula", action="store_true", help=argparse.SUPPRESS)   # eski bayrak; artik varsayilan
+    t.add_argument("--oto-uygula", action="store_true",
+                   help="güven eşiğini geçenleri tarama sonunda ONAYSIZ uygula (varsayılan: kapalı, her şey onay bekler)")
+    t.add_argument("--oto-uygulama-yok", action="store_true", help=argparse.SUPPRESS)   # eski bayrak; artik varsayilan
     o = alt.add_parser("onizle", help="planı kategorilere göre göster")
     o.add_argument("klasor")
     o.add_argument("--diff", action="store_true", help="gruplu diff'i de yazdır")
     k = alt.add_parser("onayla", help="önerileri onayla / reddet / düzenle")
     k.add_argument("klasor")
     k.add_argument("--kural-hepsi", action="store_true", help="'Kural çözer' grubunun tamamını onayla")
-    k.add_argument("--onay", nargs="*", help="onaylanan öneri kimlikleri (YZ önerileri yalnızca böyle onaylanır)")
+    k.add_argument("--sorun", nargs="*", help="bu sorun kodlarının (ör. gorsel_alt_yok) bekleyen önerilerini topluca onayla")
+    k.add_argument("--toplu-onay", nargs="*", help="kimlikleri topluca onayla (onay ekranının grup onayı)")
+    k.add_argument("--onay", nargs="*", help="tek tek onaylanan öneri kimlikleri (her zaman onay isteyenler ve yüksek riskliler yalnızca böyle onaylanır)")
     k.add_argument("--ret", nargs="*", help="reddedilen öneri kimlikleri; nedeniyle: KIMLIK=neden (ör. D004='uydurma bilgi')")
     k.add_argument("--riski-kabul", nargs="*", help="yüksek riskli önerilerin risk onayı")
     k.add_argument("--duzenle", nargs="*", help="KIMLIK=yeni değer (düzenlenebilir YZ önerileri)")
-    k.add_argument("--esik", type=float, help="bu plan için otomatik onay güven eşiğini değiştir (0-1)")
+    k.add_argument("--esik", type=float, help="bu planın güven eşiği (0-1); yalnızca otomatik aşamayı etkiler, onaylı aşamada eşik onay yerine geçmez")
     u = alt.add_parser("uygula", help="onaylı aşama: onaylananları uygula, tekrar tara, rapor üret")
     u.add_argument("klasor")
     u.add_argument("--tekrar-tarama-yok", action="store_true")

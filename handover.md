@@ -62,9 +62,9 @@ py deney.py --adresler test_setleri/duzce_birimleri.txt --modeller qwen/qwen3.5-
 ```
 py yonet.py tara --kok test_sitesi/site --url http://127.0.0.1:8080/ --model qwen/qwen3.5-9b --embed-model text-embedding-qwen3-embedding-0.6b
 py yonet.py onizle sonuclar/127.0.0.1/sonuc_<tarih_saat> --diff
-py yonet.py tara ... --esik 0.8 --oto-uygula      # eşiği geçenleri onaysız uygula + tekrar tara
-py yonet.py onayla <klasör> --kural-hepsi --onay D020 D029 --riski-kabul D029 --ret D050
-py yonet.py uygula <klasör>                    # onaylar.json yoksa yalnızca otomatik onaylılar
+py yonet.py tara ... --esik 0.8 --oto-uygula      # isteğe bağlı: eşiği geçenleri onaysız uygula + tekrar tara
+py yonet.py onayla <klasör> --sorun gorsel_alt_yok --onay D020 D029 --riski-kabul D029 --ret D050
+py yonet.py uygula <klasör>                    # onaylar.json yoksa hiçbir şey yazılmaz
 py yonet.py geri-al sonuclar/127.0.0.1
 ```
 
@@ -117,8 +117,11 @@ dist/SEO_Denetim/SEO_Denetim.exe --oto-test rapor.json   # tam döngüyü arayü
 - **Yönetici modu (Mod 1):**
   - Site kök klasörü ve temel adres açıkça verilir.
   - Taramada model çağrılmaz; YZ önerileri plan aşamasında üretilir.
-  - Plan sırasında siteye yazılmaz; plandan hemen sonra otomatik aşama eşiği geçenleri yazar
-    (`ayarlar["oto_uygula"]`, CLI `--oto-uygulama-yok` ile kapatılır).
+  - Plan sırasında siteye yazılmaz. Otomatik aşama varsayılan olarak kapalıdır; yalnızca
+    `ayarlar["oto_uygula"]` (CLI `--oto-uygula`, masaüstü Ayarlar) açıksa eşiği geçenleri onaysız yazar.
+  - Toplu onay sorun koduna göre verilir (masaüstü grup düğmesi, CLI `--sorun`); `zorunlu_onay`, yer
+    tutuculu ve yüksek riskli öneriler toplu onaya girmez (`duzeltme.toplu_onaylanabilir_mi`). Toplu
+    onaylanan model önerileri `geri_bildirim.jsonl`'a `karar: "toplu"` yazılır, kalibrasyona girmez.
 - **Kategoriler** (`seo_app/kategoriler.py`):
   - **Kural çözer:** toplu onaylanabilir.
   - **YZ önerir:** tek tek onaylanır, düzenlenebilir. Canonical, noindex, hreflang ve robots
@@ -150,7 +153,8 @@ dist/SEO_Denetim/SEO_Denetim.exe --oto-test rapor.json   # tam döngüyü arayü
 - **Güven puanı ve otomatik onay** (`seo_app/guven.py`):
   - Her değişikliğe 0–1 `guven` ve `guven_nedenleri` yazılır. Kural: kural başına sabit; sezgisel:
     kanıta göre; model: alan tabanı − yeniden deneme cezası (0.12) − kaynakta geçmeyen kelime cezası.
-  - `guven ≥ oto_esik` (varsayılan 0.8; arayüz, `--esik`, masaüstü) olanlar otomatik onaylı gelir.
+  - `guven ≥ oto_esik` (varsayılan 0.8) olanlar yalnızca otomatik uygulama açıkken onaysız yazılır;
+    onaylı aşamada eşik onay yerine geçmez.
   - Güvenden bağımsız hep onay: `[doğrulanmalı]` yer tutucusu, canonical ile başka sayfaya bağlama,
     noindex/nofollow/Disallow ekleyen, 2000+ karakter silen değişiklikler (`zorunlu_onay`).
   - `onaylar.json` / `uygulama.json` her değişikliğin onay kaynağını (kullanıcı/otomatik/toplu) tutar.

@@ -1324,7 +1324,9 @@ ATLAMA_NEDENI = {
 
 def plan_uret(kayitlar, tarama_bulgulari, adaptor, temel_url, dil="tr", yz=None, gunluk=None, oturum=None, esik=None):
     """Bulgulardan degisiklik plani. Siteye yazmaz. Plan sozlugu dondurur. Her degisiklige guven puani
-    yazilir; esigi (varsayilan guven.ESIK) gecenler otomatik onayli gelir (onay_turu="otomatik")."""
+    yazilir; esigi (varsayilan guven.ESIK) gecenler onay_turu="otomatik" isaretlenir. Bu yalnizca otomatik
+    uygulama acikken (ayarlar: oto_uygula, varsayilan kapali) onaysiz yazilir; kapaliyken yonetici.tara_ve_planla
+    isareti kaldirir ve her degisiklik onay bekler."""
     p = Plan(adaptor, temel_url, dil, yz, gunluk, oturum, esik)
     yaz = p.yaz
     kayitlar_url = {}
@@ -1682,11 +1684,32 @@ def onay_esigi(plan, kararlar=None):
 ASAMALAR = ("otomatik", "onayli")
 
 
+def toplu_onaylanabilir_mi(d):
+    """Toplu onay (sorun grubu ya da 'kural duzeltmelerinin tumu') bu degisikligi kapsar mi? Her zaman onay
+    isteyenler (zorunlu_onay), yer tutuculular ve yuksek riskliler yalnizca tek tek onaylanir."""
+    return not (d.get("zorunlu_onay") or d.get("yer_tutucu") or d.get("risk") == "yuksek")
+
+
+def onay_kaynagi(d, karar, kural_hepsi=False, oto=False):
+    """Degisikligin onayi nereden geliyor: "kullanıcı" (tek tek), "toplu", "otomatik" ya da None (onay yok).
+    karar: onaylar.json'daki {"karar", "toplu", ...} kaydi."""
+    if karar.get("karar") == "onay":
+        if not karar.get("toplu"):
+            return "kullanıcı"
+        return "toplu" if toplu_onaylanabilir_mi(d) else None
+    if oto:
+        return "otomatik"
+    if kural_hepsi and d["kategori"] == "kural" and toplu_onaylanabilir_mi(d):
+        return "toplu"
+    return None
+
+
 def kararlari_coz(plan, kararlar, asama="onayli"):
     """Her degisiklik icin bu asamada uygulanacak mi? Durum ve neden yazar. (onaylanan, geri_cekilen) dondurur.
 
     asama "otomatik": kullanici kararlari okunmaz; yalnizca guven esigini gecenler (guven.otomatik_mi).
-    asama "onayli": esigi gecenler kullanici reddetmedikce, digerleri kullanici onayiyla. Onceki asamada
+    asama "onayli": yalnizca kullanicinin tek tek ya da toplu onayladiklari (guven esigi onay yerine gecmez;
+    toplu onay toplu_onaylanabilir_mi olmayanlari kapsamaz). Onceki asamada
     uygulanmis bir degisiklik reddedilirse geri cekilir; degeri duzenlendiyse yeni degerle yeniden uygulanir."""
     kararlar = kararlar or {}
     esik = onay_esigi(plan, kararlar)
@@ -1712,15 +1735,19 @@ def kararlari_coz(plan, kararlar, asama="onayli"):
         if k.get("karar") == "ret":
             d["durum"], d["durum_nedeni"] = "reddedildi", "kullanıcı reddetti"
             continue
-        oto = "guven" in d and gv.otomatik_mi(d, esik)
-        # toplu onay ("tumunu onayla") zorunlu onayli degisiklikleri kapsamaz; bunlar tek tek onaylanir
-        d["onay_kaynagi"] = "kullanıcı" if k.get("karar") == "onay" else "otomatik" if oto else \
-            "toplu" if d["kategori"] == "kural" and kararlar.get("kural_hepsi") and not d.get("zorunlu_onay") else None
+        # otomatik asamada yalnizca esigi gecenler; onayli asamada esik onay yerine gecmez, her degisiklik
+        # kullanicinin tek tek ya da toplu onayini ister
+        oto = asama == "otomatik" and "guven" in d and gv.otomatik_mi(d, esik)
+        d["onay_kaynagi"] = onay_kaynagi(d, k, kararlar.get("kural_hepsi"), oto)
         if not d["onay_kaynagi"]:
             d["durum"] = "onay_bekliyor"
-            d["durum_nedeni"] = (d.get("zorunlu_onay") or
-                                 (f"güven {d['guven']:.2f} eşiğin ({esik:.2f}) altında" if "guven" in d else "") or
-                                 "onay verilmedi") + "; onay verilmedi, uygulanmadı"
+            d["durum_nedeni"] = ("toplu onay bu öneriyi kapsamaz, tek tek onaylanmalı: "
+                                 + (d.get("zorunlu_onay") or ("yer tutucu var" if d.get("yer_tutucu") else "yüksek risk"))
+                                 if k.get("karar") == "onay" else
+                                 (d.get("zorunlu_onay") or
+                                  (f"güven {d['guven']:.2f} eşiğin ({esik:.2f}) altında"
+                                   if asama == "otomatik" and "guven" in d else "") or
+                                  "kullanıcı onayı bekliyor") + "; onay verilmedi, uygulanmadı")
             continue
         if d["risk"] == "yuksek" and not k.get("risk_onay") and not oto:
             d["durum"], d["durum_nedeni"] = "onay_bekliyor", "yüksek riskli öneri için ayrıca risk onayı verilmedi"

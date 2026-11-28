@@ -53,7 +53,7 @@ const IPUCU = {
   guvenlik: "HTTPS kullanımı, https yönlendirmesi, SSL sertifikası, HSTS ve karışık içeriği ölçer. Toplam ceza, en kötü duruma oranlanıp 100'den düşülür.",
   performans: "Yanıt süresi, sıkıştırma, HTML boyutu, görseller ve (PageSpeed açıksa) Core Web Vitals ölçülür. Toplam ceza en kötü duruma oranlanıp 100'den düşülür.",
   cozum_kural: "Deterministik bir kuralla güvenle düzeltilir: eksik lang/charset/viewport, kırık iç bağlantı, görsellere width/height, robots.txt ve sitemap düzeltmeleri. Yönetici modunda grup olarak toplu onaylanabilir.",
-  cozum_yz: "Yerel model (ya da sezgisel bir yöntem) öneri üretir: title/meta/H1, alt metni, içerik genişletme, JSON-LD, iç bağlantı. Her önerinin güven puanı vardır; eşiği (varsayılan 0,80) geçenler otomatik onaylı gelir, diğerleri ve [doğrulanmalı] yer tutuculu ya da indekslemeyi daraltan öneriler insan onayı ister. Canonical, noindex, yönlendirme ve hreflang gibi yapısal kararlar yüksek risklidir ve olası etkisiyle gösterilir. Model sitede olmayan bilgi uydurmaz; gerekirse [doğrulanmalı: …] yer tutucusu yazar.",
+  cozum_yz: "Yerel model (ya da sezgisel bir yöntem) öneri üretir: title/meta/H1, alt metni, içerik genişletme, JSON-LD, iç bağlantı. Her önerinin güven puanı vardır; her öneri insan onayı ister (otomatik uygulama yalnızca yonet.py tara --oto-uygula ile açılır). [doğrulanmalı] yer tutuculu ya da indekslemeyi daraltan öneriler her zaman tek tek onaylanır. Canonical, noindex, yönlendirme ve hreflang gibi yapısal kararlar yüksek risklidir ve olası etkisiyle gösterilir. Model sitede olmayan bilgi uydurmaz; gerekirse [doğrulanmalı: …] yer tutucusu yazar.",
   cozum_elle: "Yapay zekânın kapsamı dışında: sunucu/barındırma ayarı, HTTPS ve sertifika, önbellek, gerçek görsel üretimi, firmaya özgü doğrulanmış bilgi, site dışı SEO. Yalnızca raporda öneri olarak kalır."
 };
 let ipucuSayaci = 0;
@@ -501,22 +501,23 @@ function degisiklikHtml(x, duzenlenebilir, kilitli) {
   let kontrol = "";
   if (!kilitli && !gecersiz) {
     if (x.kategori === "kural") {
-      // her zaman onay isteyen kural duzeltmesi toplu onaya girmez; isaretsiz gelir, tek tek onaylanir
-      const zorunlu = x.zorunlu_onay && !uygulandi;
+      // hicbir oneri onayli gelmez; toplu onaylanamayan (her zaman onay isteyen, yer tutuculu, yuksek riskli)
+      // kural duzeltmesi "tumunu onayla"ya girmez, tek tek onaylanir
+      const zorunlu = !uygulandi && (x.zorunlu_onay || x.yer_tutucu || yuksek);
       kontrol = '<label class="kutu"><input type="checkbox" class="kural-onay' + (zorunlu ? " zorunlu" : "") + '" data-id="' + x.id + '"' +
-        (zorunlu ? "" : " checked") + "><span>" +
+        (uygulandi ? ' checked data-uygulandi="1"' : "") + "><span>" +
         (uygulandi ? "Uygulandı · işareti kaldırırsanız geri çekilir" : zorunlu ? "Onayla (tek tek)" : "Onayla") + "</span></label>";
     } else {
-      // guven esigini gecen oneri onayli gelir; kullanici reddedebilir
+      // hicbir oneri onayli gelmez; yalnizca uygulanmis olan "yerinde kalsin" secili gelir
       kontrol = '<span class="karar"><label class="kutu"><input type="radio" name="k-' + x.id + '" value="onay" data-id="' + x.id +
-        '"' + (oto || uygulandi ? " checked" : "") + '><span>' + (uygulandi ? "Yerinde kalsın" : "Onayla") +
+        '"' + (uygulandi ? " checked" : "") + '><span>' + (uygulandi ? "Yerinde kalsın" : "Onayla") +
         '</span></label><label class="kutu"><input type="radio" name="k-' + x.id +
         '" value="ret" data-id="' + x.id + '"><span>' + (uygulandi ? "Reddet (geri çek)" : "Reddet") + "</span></label>" +
         // model onerisinin ret nedeni ogrenme dongusune (geri_bildirim.jsonl) yazilir
         (x.uretici === "model" ? '<select class="ret-nedeni" data-id="' + x.id + '" title="Ret nedeni (isteğe bağlı)"><option value="">Ret nedeni…</option>' +
           RET_NEDENLERI.map((n) => "<option>" + kacis(n) + "</option>").join("") + "</select>" : "") + "</span>" +
         (yuksek ? '<label class="kutu risk-onay"><input type="checkbox" class="risk-onay-kutu" data-id="' + x.id + '"' +
-          (oto ? " checked" : "") + '><span>Olası etkiyi okudum, bu yüksek riskli değişikliği onaylıyorum</span></label>' : "");
+          (uygulandi ? " checked" : "") + '><span>Olası etkiyi okudum, bu yüksek riskli değişikliği onaylıyorum</span></label>' : "");
     }
   }
   const duzen = duzenlenebilir && !kilitli && !gecersiz
@@ -539,7 +540,8 @@ function yoneticiPaneliniCiz(p, y) {
   const s = p.sayilar;
   $("#yonetici-notu").textContent = s.kural + " kural · " + s.yz + " YZ önerisi (" + s.yuksek_risk + " yüksek risk) · " +
     p.elle.length + " elle yapılacak iş" + (p.model ? " · model " + p.model : " · model seçilmedi") +
-    (p.esik !== undefined && p.esik !== null ? " · güven eşiği " + Number(p.esik).toFixed(2) + ": " + s.otomatik +
+    (!p.oto_uygula ? " · otomatik uygulama kapalı: " + s.onay_gerekli + " onay bekliyor"
+      : p.esik !== undefined && p.esik !== null ? " · güven eşiği " + Number(p.esik).toFixed(2) + ": " + s.otomatik +
       " otomatik onaylı, " + s.onay_gerekli + " onay bekliyor" : "") + " · " + p.klasor;
   let h = "";
   const oz = p.ozet;
@@ -548,13 +550,14 @@ function yoneticiPaneliniCiz(p, y) {
   const kural = p.gruplar.kural;
   h += '<h3>' + ipucuHtml(KATEGORI_ADI.kural, "cozum_kural") + " (" + kural.length + ")</h3>";
   if (!kilitli && kural.some((x) => x.durum !== "gecersiz")) {
-    h += '<label class="kutu toplu"><input type="checkbox" id="kural-hepsi" checked><span>Kural çözer grubunun tamamını onayla</span></label>';
+    h += '<label class="kutu toplu"><input type="checkbox" id="kural-hepsi"><span>Kural çözer grubunun tamamını onayla (tek tek onay isteyenler hariç)</span></label>';
   }
   h += '<ul class="degisiklik-listesi">' + kural.map((x) => degisiklikHtml(x, false, kilitli)).join("") + "</ul>";
   const yz = p.gruplar.yz;
   h += '<h3>' + ipucuHtml(KATEGORI_ADI.yz, "cozum_yz") + " (" + yz.length + ")</h3>" +
-    (kilitli ? "" : '<p class="not">Güven eşiğini geçen öneriler tarama sonunda onay beklemeden uygulandı; istemediğinizi ' +
-      "reddedin, onaylı aşamada geri çekilir. Diğerlerini tek tek onaylayın, düzenleyin ya da reddedin. Karar verilmeyen öneri uygulanmaz.</p>") +
+    (kilitli ? "" : '<p class="not">' + (p.oto_uygula ? "Güven eşiğini geçen öneriler tarama sonunda onay beklemeden uygulandı; " +
+      "istemediğinizi reddedin, onaylı aşamada geri çekilir. " : "") +
+      "Önerileri onaylayın, düzenleyin ya da reddedin. Karar verilmeyen öneri uygulanmaz.</p>") +
     '<ul class="degisiklik-listesi">' + yz.map((x) => degisiklikHtml(x, x.duzenlenebilir, kilitli)).join("") + "</ul>";
   h += '<h3>' + ipucuHtml(KATEGORI_ADI.elle, "cozum_elle") + " (" + p.elle.length + ")</h3><ul class=\"elle-listesi\">" +
     p.elle.map((e) => "<li>" + kacis(e.bulgu_aciklamasi) + ' <span class="ayr">' + e.sayfalar.length + " sayfa</span>" +
@@ -599,8 +602,9 @@ function yoneticiKararlari() {
   const toplu = kuralKutulari.filter((k) => !k.classList.contains("zorunlu"));
   const hepsi = toplu.length > 0 && toplu.every((k) => k.checked) && $("#kural-hepsi") && $("#kural-hepsi").checked;
   kuralKutulari.forEach((k) => {
-    // isaretsiz zorunlu onayli oneri reddedilmis sayilmaz, onay bekler
-    if (k.checked || !k.classList.contains("zorunlu")) kararlar[k.dataset.id] = { karar: k.checked ? "onay" : "ret" };
+    // isaretli: onay; isareti kaldirilmis uygulanmis degisiklik: ret (geri cekilir); isaretsiz digerleri karar bekler
+    if (k.checked) kararlar[k.dataset.id] = { karar: "onay" };
+    else if (k.dataset.uygulandi) kararlar[k.dataset.id] = { karar: "ret" };
   });
   document.querySelectorAll('.karar input[type="radio"]:checked').forEach((r) => { kararlar[r.dataset.id] = { karar: r.value }; });
   document.querySelectorAll("select.ret-nedeni").forEach((s) => {

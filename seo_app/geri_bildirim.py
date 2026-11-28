@@ -5,6 +5,8 @@ ogretme/geri_bildirim.jsonl dosyasina eklenir:
   karar "onay"     : oneri oldugu gibi onaylandi
   karar "duzenle"  : kullanici degeri degistirip onayladi (son_deger kullanicinin yazdigi)
   karar "ret"      : reddedildi; ret_nedeni varsa birlikte
+  karar "toplu"    : ayni sorunun onerileriyle birlikte topluca onaylandi; tek tek incelenmedigi icin
+                     kalibrasyonda sayilmaz ve few-shot ornegi olmaz
   karar "otomatik" : esigi gecip kullanici gormeden uygulandi ve reddedilmedi (kalibrasyonda sayilmaz)
 Bu kayitlar iki yerde kullanilir:
   - few-shot: onaylanan/duzenlenen oneriler baska sitelerin sayfalarina ornek olur (ogretme.geri_bildirim_ornekleri)
@@ -58,7 +60,7 @@ def kayitlar(plan, kararlar, rapor=()):
         elif k.get("karar") == "onay" and k.get("deger") is not None and k["deger"] != onerilen:
             karar, son = "duzenle", k["deger"]
         elif k.get("karar") == "onay":
-            karar, son = "onay", onerilen
+            karar, son = ("toplu" if k.get("toplu") else "onay"), onerilen
         elif d.get("durum") == "uygulandi" and d.get("onay_kaynagi") == "otomatik":
             karar, son = "otomatik", onerilen
         else:

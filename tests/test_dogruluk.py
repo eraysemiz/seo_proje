@@ -51,6 +51,17 @@ class SahteYZ:
 
 
 # ------------------------------------------------------------------ guven ve otomatik onay
+def test_onayli_asamada_guven_esigi_onay_yerine_gecmez(tmp_path):
+    a = _site(tmp_path)
+    plan = _plan(a, ("html_lang_yok",))
+    assert _bul(plan, "html_lang_yok")["onay_turu"] == "otomatik"
+    ilk = a.hashler()
+    sonuc = dz.uygula(plan, {}, a, tmp_path / "yedek", tmp_path / "g.jsonl")          # hic onay verilmeden
+    assert sonuc["uygulanan"] == 0 and a.hashler() == ilk
+    assert all(d["durum"] in ("onay_bekliyor", "gecersiz") for d in plan["degisiklikler"])
+    assert "kullanıcı onayı bekliyor" in _bul(plan, "html_lang_yok")["durum_nedeni"]
+
+
 def test_kural_degisiklikleri_yuksek_guvenle_otomatik_uygulanir_yedek_ve_gunluk_tutulur(tmp_path):
     a = _site(tmp_path)
     plan = _plan(a, ("html_lang_yok", "h1_birden_fazla"))
@@ -60,7 +71,8 @@ def test_kural_degisiklikleri_yuksek_guvenle_otomatik_uygulanir_yedek_ve_gunluk_
     # Google icin baslik sayisi belirleyici degil (SEO Baslangic Rehberi): fazla H1 duzeltmesi onay ister
     h1 = _bul(plan, "h1_birden_fazla")
     assert h1["guven"] == 0.6 and h1["onay_turu"] != "otomatik"
-    sonuc = dz.uygula(plan, {}, a, tmp_path / "yedek", tmp_path / "g.jsonl")          # hic onay verilmeden
+    # otomatik asama yalnizca otomatik uygulama acikken calisir (ayarlar: oto_uygula)
+    sonuc = dz.uygula(plan, {}, a, tmp_path / "yedek", tmp_path / "g.jsonl", asama="otomatik")
     metin = a.oku("index.html").decode("utf-8")
     assert '<html lang="tr">' in metin and "<h2>Servis</h2>" not in metin and sonuc["uygulanan"] == 2
     assert (tmp_path / "yedek").exists()
@@ -76,7 +88,7 @@ def test_otomatik_onayli_degisiklik_reddedilebilir_ve_esik_degistirilebilir(tmp_
     p2 = json.loads(json.dumps(plan))
     dz.uygula(plan, {"kararlar": {d["id"]: {"karar": "ret"}}}, a, tmp_path / "y1", tmp_path / "g")
     assert _bul(plan, "html_lang_yok")["durum"] == "reddedildi" and "lang=" not in a.oku("index.html").decode()
-    dz.uygula(p2, {"esik": 0.99}, a, tmp_path / "y2", tmp_path / "g")                  # esik yukseltildi
+    dz.uygula(p2, {"esik": 0.99}, a, tmp_path / "y2", tmp_path / "g", asama="otomatik")   # esik yukseltildi
     assert _bul(p2, "html_lang_yok")["durum"] == "onay_bekliyor" and "eşiğin" in _bul(p2, "html_lang_yok")["durum_nedeni"]
 
 
