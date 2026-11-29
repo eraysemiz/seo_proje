@@ -4,7 +4,16 @@
 >
 > **Köprü eklentisi 0.1.0:** İkinci aşama tamamlandı. Kaynak ve kullanım rehberi
 > `wordpress-kopru/` altında. Kurulabilir ZIP `dist/seo-denetim-kopru.zip`, masaüstü paketi
-> `dist/SEO_Denetim/SEO_Denetim.exe`. Kod commitlenmedi veya gönderilmedi.
+> `dist/SEO_Denetim/SEO_Denetim.exe`. Bu sürüm `8f90cb4` ile `main` ve `wordpress-destegi` dallarında.
+> ZIP ve Playground yalnızca `..\seo_proje-wordpress` çalışma ağacında.
+>
+> **`8f90cb4` sonrası düzeltmeler (`wordpress-destegi` dalından `main` dalına alındı):** Giriş her işlemden önce
+> doğrulanıyor (`WordPressAdaptoru.baglan`). “Düz” kalıcı bağlantıda REST `?rest_route=` ile kullanılıyor. Open
+> Graph önerisi sayfadaki aynı siteye ait ilk uygun görseli içeriyor. Köprünün normalleştirdiği robots.txt,
+> yönlendirme, sitemap ve defer değerleri yeniden önerilmiyor. Python: 744 geçti, 2 atlandı. Yerel WordPress
+> 7.1.5’te `yonet.py` HTTP ve uygulama parolasıyla iki kalıcı bağlantı ayarında uçtan uca denendi. “Düz” ayarda
+> robots.txt değişikliği yayına yansımadı ve raporda doğrulanamadı olarak göründü. Yoast/Rank Math, model önerileri,
+> masaüstü arayüzü, HTTPS ve uzak site denenmedi.
 >
 > **Kararlar:** Yazı ve sayfa alanları canonical, SEO başlığı/açıklaması, Open Graph, JSON-LD,
 > robots meta, tema destekliyorsa charset ve viewport ile WordPress ek kimliğine bağlı alt metnidir.
@@ -16,7 +25,7 @@
 >
 > **Doğrulama:** Python 723 geçti, 2 atlandı. Graphify ve EXE derlemesi geçti. WordPress Playground,
 > REST yetkisini, tek canonical çıktısını ve geri almayı, robots, yönlendirme, sitemap ve defer
-> davranışlarını yerel HTTP ile doğruladı. Üretim sitesi ve HTTP uygulama parolası denenmedi.
+> davranışlarını yerel HTTP ile doğruladı. Üretim sitesi denenmedi.
 > Kullanıcı tamamlandığında veya beş saatlik kullanımda %5'ten az kalınca bilgisayarın
 > kapatılmasını istedi.
 >

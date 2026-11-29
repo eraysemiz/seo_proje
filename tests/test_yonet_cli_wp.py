@@ -4,6 +4,7 @@ import pytest
 
 import yonet
 from seo_app import yonetici
+from seo_app.wordpress import WordPressHatasi
 
 
 def test_tara_hedef_turu_zorunlu(monkeypatch, capsys):
@@ -61,3 +62,13 @@ def test_wordpress_cli_otomatik_yazmayi_reddeder(monkeypatch, capsys):
 
     assert yonet.main() == 2
     assert "kullanıcı onayı" in capsys.readouterr().out
+
+
+def test_wordpress_hatasi_hata_dokumu_yerine_mesaj_olur(monkeypatch, capsys, tmp_path):
+    def uygula(*args, **kwargs):
+        raise WordPressHatasi("WordPress HTTP 503")
+
+    monkeypatch.setattr(sys, "argv", ["yonet.py", "uygula", str(tmp_path)])
+    monkeypatch.setattr(yonetici, "uygula_ve_dogrula", uygula)
+    assert yonet.main() == 2
+    assert "HATA: WordPress HTTP 503" in capsys.readouterr().out

@@ -147,6 +147,7 @@ class WordPressAdaptoru(SiteAdaptoru):
         self._alanlar = {self._yol_denetle(y) for y in alanlar}
         self.oturum = oturum if oturum is not None else requests.Session()
         self.oturum.auth = (kullanici, parola)
+        self._rest_koku = self.site_url + "/wp-json"
         self._okunanlar = set()
         self._onbellek = {}
         # yol -> cagiranin son okudugu ya da aracin son yazdigi deger. HTTP onbelleginden ayridir: onbellek
@@ -197,7 +198,32 @@ class WordPressAdaptoru(SiteAdaptoru):
         return yanit
 
     def _url(self, tur, kimlik=None):
-        return self.site_url + "/wp-json/wp/v2/" + tur + ("/" + str(kimlik) if kimlik is not None else "")
+        return self._rest_koku + "/wp/v2/" + tur + ("/" + str(kimlik) if kimlik is not None else "")
+
+    def _ben(self):
+        return self._istek("GET", self._url("users/me"), params={"context": "edit"})
+
+    def baglan(self):
+        """REST kokunu bulur ve kimligi dogrular; yazmaz. "Duz" kalici baglantida REST /wp-json/ altinda
+        degil ?rest_route= ile sunulur. Kok yalnizca bu GET ile secilir: hicbir POST diger kokte denenmez."""
+        for kok in (self.site_url + "/wp-json", self.site_url + "/?rest_route="):
+            self._rest_koku = kok
+            try:
+                ben = self._ben().json()
+            except WordPressHatasi as e:
+                if e.durum in (401, 403):
+                    raise WordPressHatasi(
+                        "WordPress girişi doğrulanamadı (HTTP " + str(e.durum) + "). Kullanıcı adını ve uygulama "
+                        "parolasını denetleyin. Bilgiler doğruysa sunucu ya da bir güvenlik eklentisi girişi "
+                        "engelliyor olabilir. HTTP kullanan yerel sitede WP_ENVIRONMENT_TYPE değeri local olmalı.",
+                        e.durum) from None
+                if e.durum not in (200, 404):             # ag hatasi, yonlendirme, 5xx: kok yanlis denemez
+                    raise
+                continue
+            if isinstance(ben, dict) and type(ben.get("id")) is int:
+                return
+        raise WordPressHatasi("WordPress REST API bulunamadı. Site adresini denetleyin; REST API bir eklenti ya da "
+                              "sunucu ayarıyla kapatılmış olabilir.")
 
     # --- nesne -------------------------------------------------------------------------------
     def nesne(self, tur, kimlik):
@@ -221,7 +247,7 @@ class WordPressAdaptoru(SiteAdaptoru):
             self._onbellek.pop(_yol_coz(yol)[:2], None)
 
     def _kopru_url(self, tur, kimlik, alan):
-        return f"{self.site_url}/wp-json/seo-denetim/v1/alan/{tur}/{kimlik}/{alan}"
+        return f"{self._rest_koku}/seo-denetim/v1/alan/{tur}/{kimlik}/{alan}"
 
     def _kopru_oku(self, adres):
         durum = self._istek("GET", adres, headers={"Cache-Control": "no-cache"}).json()
@@ -504,8 +530,7 @@ class WordPressAdaptoru(SiteAdaptoru):
         return bool(_ALAN_SAGLAYICILARI[parca][2](self.nesne(tur, kimlik), anahtar))
 
     def icerik_yazabilir_mi(self):
-        yanit = self._istek("GET", self.site_url + "/wp-json/wp/v2/users/me", params={"context": "edit"})
-        return bool((yanit.json().get("capabilities") or {}).get("unfiltered_html"))
+        return bool((self._ben().json().get("capabilities") or {}).get("unfiltered_html"))
 
     def seo_alanlari(self, tur, kimlik):
         meta = self.nesne(tur, kimlik).get("meta") or {}

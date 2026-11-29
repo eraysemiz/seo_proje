@@ -1,8 +1,11 @@
 """Köprü ayarlarını mevcut WordPress onay planına dönüştürür."""
 import json
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
-from .cikarma import yapisal_veri
+from requests.utils import requote_uri
+
+from .cikarma import ayni_site, yapisal_veri
+from .duzeltme import paylasim_gorselleri
 
 SAYFA_ALANLARI = {
     "canonical": "Sayfanın canonical adresi",
@@ -60,6 +63,22 @@ def degerleri_dogrula(istek):
             "sayfalar": {url: _acik_alanlar(ayar, SAYFA_ALANLARI) for url, ayar in sayfalar.items()}}
 
 
+def _karsilastirma(alan, deger):
+    """Degeri koprunun kayit sirasindaki normallestirmesinden etkilenmeyen bicime cevirir (yalnizca karsilastirma)."""
+    if alan == "robots_txt":
+        return deger.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if deger and alan in ("redirects", "sitemap", "defer"):
+        def sirala(v):
+            if isinstance(v, dict):
+                return {k: sirala(o) for k, o in v.items()}
+            return sorted(set(v)) if isinstance(v, list) else v
+        try:
+            return json.dumps(sirala(json.loads(deger)), sort_keys=True)
+        except (ValueError, TypeError):
+            pass                                          # gecersiz degeri kopru reddeder
+    return deger
+
+
 def oneri(p, kok, alan, deger, url, bulgu=None):
     yol = kok + "kopru/" + alan
     try:
@@ -71,7 +90,7 @@ def oneri(p, kok, alan, deger, url, bulgu=None):
     deger = _metin(alan, deger)
     if bulgu and eski:
         return False  # mevcut köprü ayarını yalnızca açık bir kullanıcı isteğiyle değiştir
-    if eski == deger:
+    if _karsilastirma(alan, eski) == _karsilastirma(alan, deger):
         return True
     ad = (SAYFA_ALANLARI | SITE_ALANLARI)[alan]
     d = p.ekle(bulgu or f"wp_kopru_{alan}", yol, [(0, len(eski), deger)], eski, deger,
@@ -81,6 +100,21 @@ def oneri(p, kok, alan, deger, url, bulgu=None):
     if not bulgu:
         d["bulgu_aciklamasi"] = ad
     return True
+
+
+def _og_gorseli(s):
+    """Koprunun kabul edecegi bicimde, ayni sitedeki ilk paylasim gorseli. Kopru tek gecersiz adreste butun
+    Open Graph degerini reddettigi icin adres kodlanir, uymayan gorsel atlanir."""
+    for gorsel in paylasim_gorselleri(s):
+        try:
+            adres = requote_uri(urldefrag(gorsel)[0]).replace("'", "%27")
+            p = urlsplit(adres)
+            if (p.scheme in ("http", "https") and "@" not in p.netloc and adres.isascii() and len(adres) <= 2048
+                    and ayni_site(p.hostname, urlsplit(s.url).hostname)):
+                return adres
+        except ValueError:
+            continue
+    return None
 
 
 def sayfa_degeri(alan, s, permalink):
@@ -96,7 +130,7 @@ def sayfa_degeri(alan, s, permalink):
             return permalink
     elif alan == "og":
         return {k: v for k, v in {"title": s.d.get("title"), "description": s.d.get("meta_description"),
-                                  "url": permalink, "type": "website"}.items() if v}
+                                  "url": permalink, "type": "website", "image": _og_gorseli(s)}.items() if v}
     elif alan == "json_ld" and s.d.get("title"):
         return {"@context": "https://schema.org", "@type": "WebPage", "url": permalink, "name": s.d["title"]}
     return None

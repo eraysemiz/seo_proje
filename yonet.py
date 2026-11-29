@@ -31,6 +31,7 @@ from seo_app import kategoriler as kat
 from seo_app import yonetici
 from seo_app.boru import VARSAYILAN_AYARLAR
 from seo_app.llm import ModelHatasi, modelleri_dogrula
+from seo_app.wordpress import WordPressHatasi
 
 KOK = Path(__file__).resolve().parent
 SONUC_KOK = KOK / "sonuclar"
@@ -345,7 +346,7 @@ def main():
     try:
         return {"tara": komut_tara, "onizle": komut_onizle, "onayla": komut_onayla, "uygula": komut_uygula,
                 "geri-al": komut_geri_al}[a.komut](a)
-    except yonetici.YoneticiHatasi as e:
+    except (yonetici.YoneticiHatasi, WordPressHatasi) as e:
         print("HATA:", e)
         return 2
 

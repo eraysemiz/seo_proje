@@ -477,6 +477,28 @@ def test_wp_yedek_alani_kayipsa_yazmadan_anlasilir_hata_verir(wp):
     assert _post_sayisi(s) == 0 and not (k / "yedek" / "manifest.json").exists()
 
 
+def test_wp_uygula_yanlis_parolada_hicbir_kaydi_degistirmez(wp):
+    k, s = wp["klasor"], wp["sahte"]
+    plan = (k / "degisiklikler.json").read_bytes()
+    s.yetki = 401
+    with pytest.raises(yonetici.YoneticiHatasi, match="uygulama parolası"):
+        yonetici.uygula_ve_dogrula(k, WP_ONAY, wp["sonuc"], tekrar_tara=False)
+    assert (k / "degisiklikler.json").read_bytes() == plan and not (k / "yedek").exists()
+    assert not (k.parent / "son_uygulama.json").exists() and _post_sayisi(s) == 0
+
+
+def test_wp_geri_al_yanlis_parolada_kaydi_korur_ve_yeniden_denenir(wp):
+    k, s = wp["klasor"], wp["sahte"]
+    yonetici.uygula_ve_dogrula(k, WP_ONAY, wp["sonuc"], tekrar_tara=False)
+    isaret = (k.parent / "son_uygulama.json").read_bytes()
+    s.yetki = 401
+    with pytest.raises(yonetici.YoneticiHatasi, match="uygulama parolası"):
+        yonetici.geri_al(k.parent)
+    assert (k.parent / "son_uygulama.json").read_bytes() == isaret
+    s.yetki = 200
+    assert yonetici.geri_al(k.parent)["eslesiyor"]
+
+
 def test_uygula_wordpress_alanina_iki_asamada_yazar(wp, tmp_path):
     plan, s = wp["plan"], wp["sahte"]
     n = s.nesneler[("pages", 12)]

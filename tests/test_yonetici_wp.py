@@ -96,3 +96,14 @@ def test_wp_onayli_degisiklik_gecerli_yeniden_taramayla_dogrulanir(tmp_path, tur
     yonetici._json_yaz(sonra / "rapor.json", [] if kayit is None else [{"ad": url, **kayit}])
     sonuc, = yonetici.bulgu_durumlari(tmp_path, plan)["bulgular"]
     assert sonuc["durum"] == beklenen
+
+
+def test_tarama_yanlis_parolada_baslamadan_durur(monkeypatch, tmp_path):
+    monkeypatch.setenv("SEO_WP_PAROLA", "yanlis-parola")
+    monkeypatch.delenv("SEO_WP_HEDEF", raising=False)
+    taramalar = []
+    monkeypatch.setattr(yonetici, "topluca_analiz", lambda *a, **k: taramalar.append(a) or [])
+    with pytest.raises(yonetici.YoneticiHatasi, match="uygulama parolası"):
+        yonetici.tara_ve_planla([{"url": SITE + "/"}], None, SITE, {}, tmp_path, tmp_path, wp=WP,
+                                oturum=SahteWP(yetki=401))
+    assert taramalar == []

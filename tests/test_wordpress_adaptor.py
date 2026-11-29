@@ -1097,3 +1097,52 @@ def test_yaz_geri_yazma_sonrasi_baska_deger_okunursa_geri_alindi_denmez():
     e = _yaz_hatasi(_a(s)[0])
     assert len(_postlar(s)) == 2 and s.nesneler[H12]["title"] == "Elle" and e.belirsiz is True
     assert "geri alındı" not in str(e) and "kaydettiği değerde" not in str(e)
+
+
+def test_baglan_varsayilan_rest_kokunu_korur():
+    a, s = _a()
+    a.baglan()
+    a.oku("wp/pages/12/title")
+    assert [i[1] for i in s.istekler] == [API + "/users/me", API + "/pages/12"]
+
+
+def test_baglan_duz_kalici_baglantida_okur_yazar_ve_tanimi_degistirmez():
+    s = _sahte()
+    s.duz_baglanti = True
+    a, _ = _a(s)
+    once = a.tanim()
+    a.baglan()
+    assert a.oku("wp/pages/12/title") == "Hakkımızda".encode()
+    assert a.yaz("wp/pages/12/title", b"Yeni") == b"Yeni"
+    assert _son_post(s)[1] == SITE + "/?rest_route=/wp/v2/pages/12"
+    assert a.tanim() == once
+    assert a._kopru_url("pages", 12, "canonical") == \
+        SITE + "/?rest_route=/seo-denetim/v1/alan/pages/12/canonical"
+
+
+def test_baglan_giris_hatasinda_diger_rest_kokunu_denemez():
+    a, s = _a(_sahte(yetki=401))
+    with pytest.raises(WordPressHatasi, match="uygulama parolası") as h:
+        a.baglan()
+    assert h.value.durum == 401 and len(s.istekler) == 1
+
+
+def test_baglan_rest_bulunamazsa_acik_hata_verir(monkeypatch):
+    a, s = _a()
+    monkeypatch.setattr(s, "get", lambda url, **_: SahteYanit(200, None, url, metin="<html></html>"))
+    with pytest.raises(WordPressHatasi, match="REST API"):
+        a.baglan()
+
+
+def test_baglan_wp_json_sunucuda_404_ise_rest_route_kullanir(monkeypatch):
+    a, s = _a()
+    asil = s.get
+
+    def get(url, **kw):
+        if "/wp-json/" in url:
+            return SahteYanit(404, None, url, metin="<html>Not Found</html>")
+        return asil(url, **kw)
+
+    monkeypatch.setattr(s, "get", get)
+    a.baglan()
+    assert a.oku("wp/pages/12/title") == "Hakkımızda".encode()

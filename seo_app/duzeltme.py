@@ -431,6 +431,12 @@ def _head_ekle(p, s, bulgu, etiketler, gerekce, uretici="kural", **k):
                   url=s.url, **k)
 
 
+def paylasim_gorselleri(s):
+    """Paylasim gorseli olabilecek raster gorsellerin tam adresleri, sayfadaki sirayla."""
+    return (urljoin(s.url, o.nitelik("src")) for o in _gorseller(s)
+            if not o.nitelik("src").lower().endswith((".svg", ".ico", ".gif")))
+
+
 def kural_og(p, s, b):
     if b["sorun"] == "twitter_card_yok":
         _head_ekle(p, s, "twitter_card_yok", ['<meta name="twitter:card" content="summary">'],
@@ -443,8 +449,7 @@ def kural_og(p, s, b):
         if s.d.get("meta_description"):
             etiketler.append(f'<meta property="og:description" content="{_kacis(s.d["meta_description"], True)}">')
         etiketler.append(f'<meta property="og:url" content="{_kacis(s.url, True)}">')
-    gorsel = next((urljoin(s.url, o.nitelik("src")) for o in _gorseller(s)
-                   if not o.nitelik("src").lower().endswith((".svg", ".ico", ".gif"))), None)
+    gorsel = next(paylasim_gorselleri(s), None)
     if gorsel:
         etiketler.append(f'<meta property="og:image" content="{_kacis(gorsel, True)}">')
     elif b["sorun"] == "og_gorsel_yok":

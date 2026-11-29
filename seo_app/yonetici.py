@@ -35,6 +35,7 @@ from . import rapor as rapor_modulu
 from .boru import site_adi, topluca_analiz, zaman_damgasi
 from .cikarma import url_anahtari
 from .kurallar import ACIKLAMA, CIDDIYET_AGIRLIK
+from .wordpress import WordPressHatasi
 from .yazma import YerelDosyaAdaptoru, YolGuvenligiHatasi, adaptor_olustur, yerine_koy
 from .yz_oneri import YZIstemcisi
 
@@ -164,6 +165,15 @@ def adaptor_kur(tanim, temel_url, sonuc_kok, alanlar=(), oturum=None):
     raise YoneticiHatasi("Uygulama kaydındaki hedef türü desteklenmiyor.")
 
 
+def _baglan(adaptor):
+    """WordPress girisini tarama, yazma ya da geri alma baslamadan dogrular."""
+    if adaptor.tur == "wordpress":
+        try:
+            adaptor.baglan()
+        except WordPressHatasi as e:
+            raise YoneticiHatasi(str(e)) from None
+
+
 def adresleri_denetle(hedefler, temel_url):
     """Yonetici modunda taranacak adresler temel adresin altinda olmali."""
     disarida = [h["url"] for h in hedefler if duzeltme._goreli(h["url"], temel_url) is None]
@@ -202,6 +212,7 @@ def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok
         except (ValueError, TypeError) as e:
             raise YoneticiHatasi(str(e)) from None
     adresleri_denetle(hedefler, temel_url)
+    _baglan(adaptor)
     zaman = zaman or zaman_damgasi()
     # analiz standart modla aynidir; YZ onerileri plan asamasinda uretilir (taramada model cagrilmaz)
     tarama_ayarlari = {**ayarlar, "yalnizca_denetim": True, "model": None}
@@ -391,6 +402,7 @@ def asama_uygula(klasor, plan, kararlar, asama, sonuc_kok, gunluk=None, tekrar_t
         raise YoneticiHatasi("WordPress değişiklikleri kullanıcı onayı gerektirir.")
     adaptor, temel_url = adaptor_kur(hedef["adaptor"], hedef["temel_url"], sonuc_kok,
                                      (plan.get("dosya_hashleri") or {}).keys(), oturum)
+    _baglan(adaptor)
     if plan.get("kopru_plan_revizyonlari"):
         adaptor.kopru_beklenen_revizyonlar = {
             **plan["kopru_plan_revizyonlari"], **(plan.get("kopru_revizyonlari") or {})}
@@ -611,6 +623,7 @@ def geri_al(site_klasoru, gunluk=None, tekrar_tara=False, tarama_kancalari=None,
         plan, plan_hatasi = None, e
     adaptor, _ = adaptor_kur(bilgi["adaptor"], bilgi["temel_url"], Path(site_klasoru).parent,
                              ((plan or {}).get("dosya_hashleri") or {}).keys(), oturum)
+    _baglan(adaptor)
     if bilgi["adaptor"].get("tur") == "wordpress":
         adaptor.kopru_beklenen_revizyonlar = (plan or {}).get("kopru_revizyonlari", {})
     yaz("Son uygulama geri alınıyor: " + bilgi["sonuc"])

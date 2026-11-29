@@ -18,7 +18,7 @@ Köprü kapalıyken WordPress REST akışı yayımlanmış yazı ve sayfa başl�
 ~~~json
 {
   "site": {
-    "robots_txt": "Sitemap: https://site.example/wp-sitemap.xml",
+    "robots_txt": "User-agent: *\nDisallow: /tesekkurler/",
     "redirects": {"/eski-hakkimizda/": "/hakkimizda/"},
     "sitemap": {"include_users": false},
     "defer": ["tema-galeri"]
@@ -66,7 +66,7 @@ Remove-Item Env:SEO_WP_PAROLA
 | `json_ld` | Schema.org bağlamında bir nesne veya nesne dizisi. Köprü yapılandırılmış veriyi mevcut grafiğin yanında yayımlar. Aynı varlığı tanımlayan verileri ve `@id` değerlerini onaydan önce kontrol edin. |
 | `theme_image_alt` | Pozitif WordPress görsel ek kimliğini düz metinle eşleyen nesne. `{"42":""}` görseli dekoratif işaretler. WordPress’in `wp_get_attachment_image()` ile ürettiği görseller etkilenir. Sabit tema HTML’i ve statik blok HTML’i tema veya yazı düzenleyicisinden yönetilir. |
 | `viewport`, `charset` | Yalnızca aşağıdaki tema desteğiyle. İzinli değerler `width=device-width, initial-scale=1` ve site kodlamasıyla eşleşen `UTF-8`’dir. |
-| `robots_txt` | WordPress’in sanal robots.txt çıktısına eklenen yönergeler. Fiziksel dosya veya sunucu kuralı önce yanıt veriyorsa onu sunucu tarafında yönetin. |
+| `robots_txt` | WordPress’in sanal robots.txt çıktısına eklenen yönergeler. Fiziksel dosya veya sunucu kuralı önce yanıt veriyorsa onu sunucu tarafında yönetin. “Düz” kalıcı bağlantı ayarında sanal robots.txt yayımlanmayabilir; bu durumda değişiklik raporda doğrulanamadı olarak görünür. |
 | `redirects` | Aynı WordPress ana adresi altında sorgusuz yol eşlemeleri. Yalnızca GET ve HEAD isteklerinde 301 döner. Kaynak yolun son eğik çizgisi eşleşmeye dahildir. Yönetim, REST, robots ve site haritası yolları dışarıda kalır. |
 | `sitemap` | Yalnızca çekirdeğin `wp-sitemap.xml` üreticisi. `exclude_post_types`, `exclude_taxonomies` ve `include_users` kullanılabilir. Yoast ve Rank Math’te kendi site haritası ayarları geçerlidir. |
 | `defer` | WordPress’e kaydedilmiş ve kuyruğa alınmış betik adlarının listesi. Mevcut betik stratejisi korunur. WordPress, bağımlılıklarına göre uygulayabileceği stratejiyi belirler. |

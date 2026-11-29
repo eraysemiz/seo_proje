@@ -10,7 +10,7 @@ import json as _json
 import re
 
 import requests
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 _NESNE = re.compile(r"/wp-json/wp/v2/(posts|pages)/(\d+)$")
 _LISTE = re.compile(r"/wp-json/wp/v2/(posts|pages)$")
@@ -41,6 +41,8 @@ class SahteWP:
         self.yonlendir = None
         self.html_govde = False
         self.ham_yok = False
+        # duz_baglanti: "Duz" kalici baglanti; /wp-json/ HTML doner, REST yalnizca ?rest_route= ile calisir.
+        self.duz_baglanti = False
         # kaydet_sonra_hata: her POST'ta bastan bir oge tuketilir; kayit YAPILDIKTAN sonra istemciye
         # hata gorunur: "zaman_asimi" | 500 gibi durum kodu | "yonlendir" | "uyari" (JSON oncesi PHP uyarisi).
         self.kaydet_sonra_hata = []
@@ -52,6 +54,14 @@ class SahteWP:
         self.yetki = yetki
         self.unfiltered_html = unfiltered_html
         self.auth = None
+
+    def _rest_yolu(self, url):
+        """Istegin /wp-json/... bicimindeki REST yolu; bu kalici baglanti ayarinda REST'e gitmiyorsa None."""
+        p = urlparse(url)
+        rota = parse_qs(p.query).get("rest_route")
+        if rota:
+            return "/wp-json" + rota[0]
+        return None if self.duz_baglanti else p.path
 
     def _hata(self, url):
         if self.yetki == 200:
@@ -75,10 +85,12 @@ class SahteWP:
 
     def get(self, url, params=None, timeout=None, allow_redirects=True, headers=None):
         self.istekler.append(("GET", url, params))
+        yol = self._rest_yolu(url)
+        if yol is None:
+            return SahteYanit(200, None, url, {"Content-Type": "text/html"}, metin="<html>Ana sayfa</html>")
         hata = self._hata(url)
         if hata:
             return hata
-        yol = urlparse(url).path
         if yol.endswith("/wp-json/wp/v2/users/me"):
             return SahteYanit(200, {"id": 1, "capabilities": {"unfiltered_html": self.unfiltered_html}}, url)
         m = _NESNE.search(yol)
@@ -120,7 +132,7 @@ class SahteWP:
             zorla = self.post_durumlari.pop(0)
             if zorla:
                 return SahteYanit(zorla, {"code": "x", "message": "Sunucu hatası"}, url)
-        m = _NESNE.search(urlparse(url).path)
+        m = _NESNE.search(self._rest_yolu(url) or "")
         anahtar = (m.group(1), int(m.group(2))) if m else None
         if anahtar not in self.nesneler:
             return SahteYanit(404, {"code": "rest_post_invalid_id", "message": "Geçersiz yazı kimliği."}, url)

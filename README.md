@@ -346,7 +346,9 @@ aynı adla başka bir ikon konabilir.
    Araç kontrollü yerel geliştirme adreslerinde HTTP’ye de izin verir. [WordPress uygulama parolaları](https://developer.wordpress.org/advanced-administration/security/application-passwords/)
 2. Masaüstünde **Yönetici → WordPress sitesi** hedefini seçin. Kurulum adresini, kullanıcı adını ve
    uygulama parolasını girin. Parola oturum belleğinde tutulur. Uygulamayı yeniden açtıktan sonra yazma
-   veya geri alma için yeniden girilebilir.
+   veya geri alma için yeniden girilebilir. Giriş her tarama, uygulama ve geri almadan önce doğrulanır;
+   doğrulanamazsa işlem başlamaz. HTTP kullanan yerel sitede `WP_ENVIRONMENT_TYPE` değeri `local` olmalı.
+   “Düz” kalıcı bağlantılı sitelerde REST API `?rest_route=` ile kullanılır.
 3. Tarama bittikten sonra **Onay** ekranında değişiklikleri inceleyin. **Uygula**, onaylanan alanları
    yedekler, REST üzerinden yazar ve yeniden tarar. **Geri al**, aracın son yazdığı değer doğrulanabiliyorsa
    yedeği geri yükler. Atlanan alanlar raporda görünür.
