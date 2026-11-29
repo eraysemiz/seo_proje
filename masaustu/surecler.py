@@ -72,16 +72,19 @@ def betik_komutu(betik, *argumanlar):
     return [sys.executable, "-u", str(betik), *map(str, argumanlar)]
 
 
-def ortam():
+def ortam(ortam_ek=None):
     """Alt sureclerin Turkce karakterleri UTF-8 yazmasi ve ciktinin gecikmeden gelmesi icin."""
-    return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    ortam = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    for ad in ("SEO_WP_PAROLA", "SEO_WP_HEDEF"):
+        ortam.pop(ad, None)
+    return {**ortam, **(ortam_ek or {})}
 
 
 class Surec:
     """Tek bir alt surec. satir(metin) her cikti satirinda, bitti(kod, iptal) surec bitince
     okuma is parcaciginda cagrilir; arayuz bunlari kuyruk uzerinden ana is parcacigina tasir."""
 
-    def __init__(self, ad, argv, cwd, satir=None, bitti=None, iptal_edilebilir=True):
+    def __init__(self, ad, argv, cwd, satir=None, bitti=None, iptal_edilebilir=True, ortam_ek=None):
         self.ad, self.argv, self.cwd = ad, argv, str(cwd)
         self.satir = satir or (lambda m: None)
         self.bitti = bitti or (lambda kod, iptal: None)
@@ -91,19 +94,25 @@ class Surec:
         self._p = None
         self._is = None
         self._okuyucu = None
+        self._ortam_ek = ortam_ek
 
     def baslat(self):
-        self._p = subprocess.Popen(self.argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, env=ortam(), creationflags=PENCERESIZ)
+        parola = (self._ortam_ek or {}).get("SEO_WP_PAROLA")
+        try:
+            self._p = subprocess.Popen(self.argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, env=ortam(self._ortam_ek), creationflags=PENCERESIZ)
+        finally:
+            self._ortam_ek = None
         if os.name == "nt":
             self._is = _is_nesnesi(self._p._handle)
-        self._okuyucu = threading.Thread(target=self._oku, daemon=True)
+        self._okuyucu = threading.Thread(target=self._oku, args=(parola,), daemon=True)
         self._okuyucu.start()
         return self
 
-    def _oku(self):
+    def _oku(self, parola):
         for ham in iter(self._p.stdout.readline, b""):
-            self.satir(ham.decode("utf-8", errors="replace").rstrip("\r\n"))
+            satir = ham.decode("utf-8", errors="replace").rstrip("\r\n")
+            self.satir(satir.replace(parola, "[gizlendi]") if parola else satir)
         self._p.stdout.close()
         self.kod = self._p.wait()
         self._tutamaci_kapat()

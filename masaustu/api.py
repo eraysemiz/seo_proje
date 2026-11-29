@@ -65,7 +65,7 @@ def plan_verisi(klasor):
                                              if k in ("site", "zaman", "durum")},
             "degisiklikler": degisiklikler, "elle": plan.get("elle") or [], "atlanan": plan.get("atlanan") or [],
             "secimler": pl.baslangic_secimleri(plan, onceki), "kural_hepsi": onceki["kural_hepsi"],
-            "kilitli": pl.kilitli_mi(plan), "esik": pl.esik(plan, onceki), "ozet": pl.rapor_ozeti(klasor),
+            "kilitli": pl.kilitli_mi(plan), "yarim_asama": bool(plan.get("yarim_asama")), "esik": pl.esik(plan, onceki), "ozet": pl.rapor_ozeti(klasor),
             "kategoriler": pl.KATEGORI_ADI, "bulgu_durum_adi": pl.BULGU_DURUM_ADI,
             "onaylar_var": (Path(klasor) / "onaylar.json").exists(),
             # otomatik asamada yazilmis degisiklik var mi (onayli asama bunlari reddedilirse geri ceker)
@@ -184,9 +184,14 @@ def uygulama_olustur(cekirdek, jeton, pencere_kutusu=None):
     @app.route("/api/tara", methods=["POST"])
     def tara():
         v = request.get_json()
+        wp = None
+        if v["mod"] == "yonetici" and v.get("hedef_turu") == "wordpress":
+            wp = {"site": v.get("wp_site"), "kullanici": v.get("wp_kullanici"), "parola": v.get("wp_parola")}
+            if v.get("wp_kopru_dosyasi"):
+                wp["kopru_dosyasi"] = v["wp_kopru_dosyasi"]
         c.tara(v["mod"], (v.get("adres") or "").split(), v.get("kok", "").strip(), bool(v.get("model")),
                v.get("sohbet", "").strip(), v.get("gomme", "").strip(), int(v.get("sayfa") or 60),
-               int(v.get("derinlik") or 6), bool(v.get("site_modu")))
+               int(v.get("derinlik") or 6), bool(v.get("site_modu")), wp=wp)
         return jsonify({"tamam": True})
 
     @app.route("/api/iptal", methods=["POST"])
@@ -225,7 +230,8 @@ def uygulama_olustur(cekirdek, jeton, pencere_kutusu=None):
 
     @app.route("/api/uygula", methods=["POST"])
     def uygula():
-        c.uygula(_sonuc_yolu(request.get_json().get("klasor")))
+        v = request.get_json()
+        c.uygula(_sonuc_yolu(v.get("klasor")), wp=v.get("wp"))
         return jsonify({"tamam": True})
 
     @app.route("/api/sonuclar")
@@ -236,14 +242,17 @@ def uygulama_olustur(cekirdek, jeton, pencere_kutusu=None):
     @app.route("/api/geri-al/bilgi")
     def geri_al_bilgi():
         site = _sonuc_yolu(request.args.get("klasor")).parent
-        bilgi = sn.son_uygulama(site)
-        return jsonify({"site": site.name, "alinabilir": sn.geri_alinabilir(site), "zaman": (bilgi or {}).get("zaman"),
-                        "sonuc": Path(bilgi["sonuc"]).name if bilgi else None,
-                        "kok": ((bilgi or {}).get("adaptor") or {}).get("kok", "")})
+        bilgi = sn.son_uygulama(site) or {}
+        adaptor = bilgi.get("adaptor") or {}
+        return jsonify({"site": site.name, "alinabilir": bool(bilgi) and bilgi.get("durum") != "geri_alindi",
+                        "zaman": bilgi.get("zaman"), "sonuc": Path(bilgi["sonuc"]).name if bilgi else None,
+                        "kok": adaptor.get("kok", ""), "wp": c.wp_durumu(adaptor),
+                        "kismi": bilgi.get("durum") == "kismen_geri_alindi"})
 
     @app.route("/api/geri-al", methods=["POST"])
     def geri_al():
-        c.geri_al(_sonuc_yolu(request.get_json().get("klasor")).parent)
+        v = request.get_json()
+        c.geri_al(_sonuc_yolu(v.get("klasor")).parent, wp=v.get("wp"), beklenen_sonuc=v.get("sonuc"))
         return jsonify({"tamam": True})
 
     @app.route("/rapor")

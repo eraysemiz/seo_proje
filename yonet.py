@@ -42,6 +42,26 @@ def _gunluk(mesaj):
 
 
 def komut_tara(a):
+    if bool(a.kok) == bool(a.wp_site):
+        raise yonetici.YoneticiHatasi("Tarama için --kok ya da --wp-site seçeneklerinden birini verin.")
+    if bool(a.wp_site) != bool(a.wp_kullanici):
+        raise yonetici.YoneticiHatasi("--wp-kullanici ve --wp-site birlikte verilmelidir.")
+    if a.wp_site and a.oto_uygula:
+        raise yonetici.YoneticiHatasi("WordPress değişiklikleri kullanıcı onayı gerektirir.")
+    hedef_ayari = {"wp": {"site": a.wp_site, "kullanici": a.wp_kullanici}} if a.wp_site else {}
+    if a.wp_kopru_degerleri:
+        if not a.wp_site:
+            raise yonetici.YoneticiHatasi("--wp-kopru-degerleri için --wp-site gereklidir.")
+        try:
+            with Path(a.wp_kopru_degerleri).open(encoding="utf-8-sig") as dosya:
+                metin = dosya.read(1024 * 1024 + 1)
+            if len(metin) > 1024 * 1024:
+                raise ValueError()
+            hedef_ayari["kopru_degerleri"] = json.loads(metin)
+            if not isinstance(hedef_ayari["kopru_degerleri"], dict):
+                raise ValueError()
+        except (OSError, ValueError):
+            raise yonetici.YoneticiHatasi("WordPress köprü ayar dosyası geçerli bir JSON nesnesi değil.") from None
     ayarlar = {**VARSAYILAN_AYARLAR, "tarama_modu": "site", "en_fazla_sayfa": a.sayfa, "en_fazla_derinlik": a.derinlik,
                "bekleme_sn": a.bekleme, "dil": a.dil, "model": a.model, "embed_model": a.embed_model}
     if a.esik is not None:
@@ -58,7 +78,8 @@ def komut_tara(a):
     else:
         print("Not: --model verilmedi; YZ önerilerinden yalnızca model gerektirmeyenler (sezgisel) üretilir.")
     hedefler = [{"url": u} for u in (a.adres or [a.url])]
-    klasor, plan = yonetici.tara_ve_planla(hedefler, a.kok, a.url, ayarlar, KOK / "ogretme", SONUC_KOK, gunluk=_gunluk)
+    klasor, plan = yonetici.tara_ve_planla(hedefler, a.kok, a.url, ayarlar, KOK / "ogretme", SONUC_KOK,
+                                       gunluk=_gunluk, **hedef_ayari)
     print("\nSonuç klasörü:", klasor)
     _ozet_yaz(plan)
     print("\nÖnizleme:", klasor / "onizleme.diff")
@@ -269,8 +290,10 @@ def _asama_ozeti_yaz(rapor):
 def komut_geri_al(a):
     hedef = Path(a.klasor)
     site_klasoru = hedef if (hedef / "son_uygulama.json").exists() else hedef.parent
+    isaret = Path(site_klasoru) / "son_uygulama.json"
+    # geri almadan once okunur: geri alma onceki calismanin isaretini yerine koyabilir (isaret yoksa hatayi o verir)
+    bilgi = json.loads(isaret.read_text(encoding="utf-8")) if isaret.exists() else None
     sonuc = yonetici.geri_al(site_klasoru, gunluk=_gunluk, tekrar_tara=a.tekrar_tara)
-    bilgi = json.loads((Path(site_klasoru) / "son_uygulama.json").read_text(encoding="utf-8"))
     rapor_yolu = Path(bilgi["sonuc"]) / "yonetici_raporu.json"
     if rapor_yolu.exists():
         _asama_ozeti_yaz(json.loads(rapor_yolu.read_text(encoding="utf-8")))
@@ -281,7 +304,10 @@ def main():
     ap = argparse.ArgumentParser(description="SEO Denetim Aracı — yönetici modu (siteye yazar)")
     alt = ap.add_subparsers(dest="komut", required=True)
     t = alt.add_parser("tara", help="siteyi tara ve değişiklik planı üret (siteye onaysız yazmaz)")
-    t.add_argument("--kok", required=True, help="sitenin kök klasörü (yazma yalnızca bu klasöre yapılır)")
+    t.add_argument("--kok", help="yerel sitenin kök klasörü")
+    t.add_argument("--wp-site", help="WordPress kurulum adresi")
+    t.add_argument("--wp-kullanici", help="uygulama parolasının ait olduğu WordPress kullanıcısı")
+    t.add_argument("--wp-kopru-degerleri", metavar="JSON", help="onaya sunulacak köprü alanlarının JSON dosyası")
     t.add_argument("--url", required=True, help="sitenin temel adresi, ör. http://127.0.0.1:8080/")
     t.add_argument("--adres", nargs="*", help="taramaya başlanacak adresler (varsayılan: temel adres)")
     t.add_argument("--model", help="YZ önerileri için LM Studio sohbet modeli")

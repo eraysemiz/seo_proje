@@ -51,7 +51,8 @@ def render_et(url, kullanici_ajani, zaman_asimi=40, bekleme_ms=8000):
                  "--user-data-dir=" + profil, "--user-agent=" + kullanici_ajani,
                  "--virtual-time-budget=" + str(bekleme_ms), "--dump-dom", url]
         try:
-            p = subprocess.run(komut, capture_output=True, timeout=zaman_asimi)
+            ortam = {k: v for k, v in os.environ.items() if k not in ("SEO_WP_PAROLA", "SEO_WP_HEDEF")}
+            p = subprocess.run(komut, capture_output=True, timeout=zaman_asimi, env=ortam)
         except (subprocess.TimeoutExpired, OSError) as e:
             return None, type(e).__name__ + ": render zaman aşımı ya da başlatılamadı"
     html = p.stdout.decode("utf-8", errors="replace")

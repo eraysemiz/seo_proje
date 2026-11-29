@@ -88,8 +88,8 @@ ETKI = {
 }
 
 # Yalnizca yonetici modunun dosya duzeyindeki denetimlerinde uretilen kodlar
-EK_ACIKLAMA = {}      # sitemap_olu_adres artik iki modda da denetlenir (kurallar.ACIKLAMA)
-EK_DUZELTME = {}
+EK_ACIKLAMA = {"wp_seo_alanlari_rest_kapali": "WordPress SEO alanı REST üzerinden düzenlenemiyor"}
+EK_DUZELTME = {"wp_seo_alanlari_rest_kapali": "SEO başlığını veya açıklamasını WordPress yönetim panelindeki SEO eklentisinden düzenleyin."}
 
 
 def kategori(kod):

@@ -39,21 +39,35 @@ async function dene(fn) {
 }
 
 // ---- modal
-function modal(baslik, ileti, dugmeler) {
+function modal(baslik, ileti, dugmeler, wp = null) {
   return new Promise((coz) => {
     const kok = $("#modal-kok");
     kok.innerHTML = `<div class="modal-ort" role="dialog" aria-modal="true" aria-label="${e(baslik)}"><div class="modal"><h2>${e(baslik)}</h2><p>${e(ileti)}</p>
+      ${wp ? `<label class="alan"><span>WordPress uygulama parolası</span><input type="password" id="modal-parola" autocomplete="off" ${wp.parola_gerekli ? "required" : ""}>
+        <small>${wp.parola_gerekli ? "Parola kaydedilmez." : "Boş bırakırsanız bu oturumdaki parola kullanılır."}</small></label>` : ""}
       <div class="eylemler">${dugmeler.map((d, i) => `<button class="btn ${d.sinif || ""}" data-i="${i}" id="${d.id || ""}">${e(d.ad)}</button>`).join("")}</div></div></div>`;
     const bitir = (v) => { kok.innerHTML = ""; document.removeEventListener("keydown", tus, true); coz(v); };
     const tus = (o) => { if (o.key === "Escape") { o.stopPropagation(); bitir(dugmeler[0].deger); } };
     document.addEventListener("keydown", tus, true);
-    $$("button", kok).forEach((b) => { b.onclick = () => bitir(dugmeler[+b.dataset.i].deger); });
-    $$("button", kok).at(-1).focus();
+    const parola = $("#modal-parola");
+    const butonlar = $$("button", kok);
+    butonlar.forEach((b) => { b.onclick = () => {
+      const deger = dugmeler[+b.dataset.i].deger;
+      if (deger && parola && !parola.reportValidity()) return;
+      bitir(deger && parola ? (parola.value || deger) : deger);
+    }; });
+    if (parola) {
+      parola.onkeydown = (o) => { if (o.key === "Enter") butonlar.at(-1).click(); };
+      parola.focus();
+    } else {
+      butonlar.at(-1).focus();
+    }
   });
 }
 const uyari = (b, i) => modal(b, i, [{ ad: "Tamam", deger: true, id: "modal-tamam", sinif: "ana" }]);
-const sor = (b, i, evet = "Devam et", tehlike = false) => modal(b, i, [{ ad: "Vazgeç", deger: false, id: "modal-hayir" },
-  { ad: evet, deger: true, id: "modal-evet", sinif: tehlike ? "tehlike" : "ana" }]);
+const sor = (b, i, evet = "Devam et", tehlike = false, wp = null) => modal(b, i, [{ ad: "Vazgeç", deger: false, id: "modal-hayir" },
+  { ad: evet, deger: true, id: "modal-evet", sinif: tehlike ? "tehlike" : "ana" }], wp);
+const wpGirdisi = (wp, onay) => wp ? { site: wp.site, kullanici: wp.kullanici, parola: typeof onay === "string" ? onay : null } : { tur: "yerel" };
 
 // ---- tema
 function temaUygula(t, kaydet = true) {
@@ -88,7 +102,8 @@ async function ciz() {
 }
 function ustCiz() {
   const k = S.planKlasor, a = S.ayar;
-  $("#ust-baglam").textContent = k && S.plan ? `${S.plan.bilgi.site} · ${S.plan.bilgi.zaman} · ${S.plan.bilgi.durum}` : (a.site_url || "") + (a.site_koku ? " · " + a.site_koku : "");
+  const hedef = a.hedef_turu === "wordpress" ? (a.wp_site || "") : (a.site_url || "") + (a.site_koku ? " · " + a.site_koku : "");
+  $("#ust-baglam").textContent = k && S.plan ? `${S.plan.bilgi.site} · ${S.plan.bilgi.zaman} · ${S.plan.bilgi.durum}` : hedef;
 }
 
 // ---- durum dongusu
@@ -201,8 +216,10 @@ function adimlarCiz() {
   if (k.dataset.h !== html) { k.dataset.h = html; k.innerHTML = html; }
 }
 EKRANLAR.analiz = async function () {
-  const a = S.ayar, f = S.form || (S.form = { mod: "yonetici", adres: a.site_url, kok: a.site_koku, model: true, sohbet: a.sohbet_modeli, gomme: a.gomme_modeli, sayfa: 60, derinlik: 6, site_modu: true });
-  const p = S.plan, yon = f.mod === "yonetici";
+  const a = S.ayar, f = S.form || (S.form = { mod: "yonetici", hedef_turu: a.hedef_turu, wp_site: a.wp_site,
+    wp_kullanici: a.wp_kullanici, adres: a.site_url, kok: a.site_koku, model: true, sohbet: a.sohbet_modeli,
+    gomme: a.gomme_modeli, sayfa: 60, derinlik: 6, site_modu: true });
+  const p = S.plan, yon = f.mod === "yonetici", wp = yon && f.hedef_turu === "wordpress";
   const salt = S.durum && S.durum.salt_sonuc;
   const planBolum = p && yon ? `
     <div class="baslik-satiri" style="margin-bottom:12px"><div><h2>Son plan</h2><div class="alt kucuk">${e(p.bilgi.site)} · ${e(p.bilgi.zaman)} · ${e(p.bilgi.durum)}</div></div>
@@ -212,7 +229,7 @@ EKRANLAR.analiz = async function () {
     : !yon && salt ? `<div class="baslik-satiri" style="margin-bottom:0"><div><h2>Son salt okunur tarama</h2><div class="alt kucuk">${e(salt)}</div></div><div class="eylemler"><button class="btn" id="salt-rapor">${ikon("file-text")}Raporu aç</button></div></div>`
     : `<div class="bos"><h2>Henüz tarama yok</h2><p>Soldaki adresi tarayın ya da Sonuçlar ekranından önceki bir planı açın.</p></div>`;
   $("#sayfa").innerHTML = `
-    <div class="baslik-satiri"><div><h1>Analiz</h1><div class="alt">${yon ? "Onaylanan düzeltmeler yalnızca kök klasöre yazılır; her yazmadan önce tam yedek alınır." : "Siteye hiçbir şey yazılmaz."}</div></div>
+    <div class="baslik-satiri"><div><h1>Analiz</h1><div class="alt">${wp ? "WordPress’e yalnızca onayladığınız düzeltmeler yazılır." : yon ? "Onaylanan düzeltmeler kök klasöre yazılır; uygulamadan önce yedek alınır." : "Siteye hiçbir şey yazılmaz."}</div></div>
       <div class="eylemler"><button class="btn ana" id="tara" data-is>${ikon("play")}Taramayı başlat</button></div></div>
     <div class="analiz-izgara">
       <div class="sol-kolon">
@@ -224,8 +241,14 @@ EKRANLAR.analiz = async function () {
         <div class="genis"><div class="etiket" style="margin-bottom:5px">Mod</div><div class="bolumlu" role="group" aria-label="Mod">
           <button type="button" id="mod-yonetici" aria-pressed="${yon}" title="Onaylanan düzeltmeleri siteye yazar">Yönetici</button>
           <button type="button" id="mod-salt" aria-pressed="${!yon}" title="Yalnızca analiz; siteye yazmaz">Salt okunur</button></div></div>
-        <label class="alan genis"><span>${yon ? "Site adresi" : "Adresler (boşlukla ayırın)"}</span><input type="text" id="f-adres" value="${e(f.adres)}" spellcheck="false"></label>
-        ${yon ? `<label class="alan genis"><span>Site kök klasörü</span><span class="yan" style="font-weight:400"><input type="text" id="f-kok" value="${e(f.kok)}" spellcheck="false"><button type="button" class="btn" id="f-kok-sec" title="Klasör seç">${ikon("folder-open")}</button></span></label>` : ""}
+        ${yon ? `<label class="alan genis"><span>Hedef</span><select id="f-hedef"><option value="yerel">Yerel klasör</option><option value="wordpress" ${wp ? "selected" : ""}>WordPress sitesi</option></select></label>` : ""}
+        ${wp ? `<label class="alan genis"><span>WordPress site adresi</span><input type="text" id="f-wp-site" value="${e(f.wp_site)}" spellcheck="false"></label>
+        <label class="alan genis"><span>WordPress kullanıcı adı</span><input type="text" id="f-wp-kullanici" value="${e(f.wp_kullanici)}" spellcheck="false"></label>
+        <label class="alan genis"><span>WordPress uygulama parolası</span><input type="password" id="f-wp-parola" autocomplete="off"><small>Parola kaydedilmez.</small></label>
+        <label class="alan genis"><span>Köprü ayar dosyası (isteğe bağlı)</span><input type="text" id="f-wp-kopru"
+          value="${e(f.wp_kopru_dosyasi || "")}" placeholder="JSON dosyasının yolu" spellcheck="false"></label>`
+        : `<label class="alan genis"><span>${yon ? "Site adresi" : "Adresler (boşlukla ayırın)"}</span><input type="text" id="f-adres" value="${e(f.adres)}" spellcheck="false"></label>`}
+        ${yon && !wp ? `<label class="alan genis"><span>Site kök klasörü</span><span class="yan" style="font-weight:400"><input type="text" id="f-kok" value="${e(f.kok)}" spellcheck="false"><button type="button" class="btn" id="f-kok-sec" title="Klasör seç">${ikon("folder-open")}</button></span></label>` : ""}
         <label class="onay-kutu genis" title="Kapalıysa yalnızca denetim yapılır; YZ metin önerisi üretilmez"><input type="checkbox" id="f-model" ${f.model ? "checked" : ""}>Dil modeli kullan (LM Studio)</label>
         <label class="alan genis"><span>Sohbet modeli</span><input type="text" id="f-sohbet" list="l-sohbet" value="${e(f.sohbet)}" ${f.model ? "" : "disabled"} spellcheck="false"><datalist id="l-sohbet"></datalist></label>
         <label class="alan genis"><span>Gömme modeli</span><input type="text" id="f-gomme" list="l-gomme" value="${e(f.gomme)}" ${f.model ? "" : "disabled"} spellcheck="false"><datalist id="l-gomme"></datalist></label>
@@ -235,9 +258,14 @@ EKRANLAR.analiz = async function () {
         ${yon ? "" : `<label class="onay-kutu genis" title="Site içi bağlantıları izle"><input type="checkbox" id="f-site" ${f.site_modu ? "checked" : ""}>Site modu</label>`}
       </form>
     </div>`;
-  const oku = () => { for (const [k, id] of [["adres", "f-adres"], ["kok", "f-kok"], ["sohbet", "f-sohbet"], ["gomme", "f-gomme"], ["sayfa", "f-sayfa"], ["derinlik", "f-derinlik"]]) { const x = document.getElementById(id); if (x) f[k] = x.value; } const m = $("#f-model"); f.model = m.checked; const sm = $("#f-site"); if (sm) f.site_modu = sm.checked; };
+  const oku = () => { for (const [k, id] of [["adres", "f-adres"], ["kok", "f-kok"], ["wp_site", "f-wp-site"],
+    ["wp_kullanici", "f-wp-kullanici"], ["wp_kopru_dosyasi", "f-wp-kopru"], ["sohbet", "f-sohbet"], ["gomme", "f-gomme"], ["sayfa", "f-sayfa"],
+    ["derinlik", "f-derinlik"]]) { const x = document.getElementById(id); if (x) f[k] = x.value; }
+    f.model = $("#f-model").checked; const sm = $("#f-site"); if (sm) f.site_modu = sm.checked; };
   $("#tarama-formu").oninput = oku;
-  $("#f-model").onchange = () => { oku(); ciz(); };
+  $("#f-model").onchange = () => { oku(); $("#f-sohbet").disabled = $("#f-gomme").disabled = !f.model; };
+  const hedef = $("#f-hedef");
+  if (hedef) hedef.onchange = () => { oku(); f.hedef_turu = hedef.value; ciz(); };
   $("#mod-yonetici").onclick = () => { oku(); f.mod = "yonetici"; ciz(); };
   $("#mod-salt").onclick = () => { oku(); f.mod = "salt"; ciz(); };
   const ks = $("#f-kok-sec"); if (ks) ks.onclick = () => klasorSec((v) => { f.kok = v; ciz(); });
@@ -248,7 +276,9 @@ EKRANLAR.analiz = async function () {
   });
   $("#tara").onclick = () => dene(async () => {
     oku();
-    await api("/api/tara", f);
+    const parola = $("#f-wp-parola");
+    await api("/api/tara", { ...f, ...(parola ? { wp_parola: parola.value } : {}) });
+    if (parola) parola.value = "";
     S.tarama = { mod: f.mod }; S.sonTarama = null;
     if (!S.gunlukAcik) { S.gunlukAcik = true; ciz(); }
   });
@@ -403,10 +433,11 @@ function altCiz() {
     <span class="bosluk"></span>
     <label class="onay-kutu" title="Tek tek onay gerektirmeyen tüm kural düzeltmelerini onayla"><input type="checkbox" id="kural-hepsi" ${S.kuralHepsi ? "checked" : ""} ${p.kilitli ? "disabled" : ""}>Kural düzeltmelerinin tümünü onayla</label>
     <button class="btn" id="kaydet" data-is ${p.kilitli || !S.kirli ? "data-kapali disabled" : ""} title="Kararları kaydet (Ctrl+S)">Kararları kaydet</button>
-    <button class="btn ana" id="uygula" data-is ${uygulaAcik ? "" : "data-kapali disabled"} title="${S.kirli ? "Önce kararları kaydedin" : "Onaylı değişiklikleri siteye yaz"}">Onaylı aşamayı uygula</button>`;
+    ${p.yarim_asama ? `<span class="soluk">İşlem yarıda kaldı. Sonuçlar ekranından geri alın.</span>`
+    : `<button class="btn ana" id="uygula" data-is ${uygulaAcik ? "" : "data-kapali disabled"} title="${S.kirli ? "Önce kararları kaydedin" : "Onaylı değişiklikleri siteye yaz"}">Onaylı aşamayı uygula</button>`}`;
   $("#kural-hepsi").onchange = (o) => { S.kuralHepsi = o.target.checked; S.kirli = true; altCiz(); };
   $("#kaydet").onclick = kararlariKaydet;
-  $("#uygula").onclick = uygulaSor;
+  const uygula = $("#uygula"); if (uygula) uygula.onclick = uygulaSor;
   isCiz();
 }
 async function kararlariKaydet() {
@@ -422,11 +453,15 @@ async function kararlariKaydet() {
 }
 async function uygulaSor() {
   await dene(async () => {
-    const o = await api("/api/uygula/ozet?klasor=" + encodeURIComponent(S.planKlasor));
-    const ileti = `${o.yazilacak} değişiklik siteye yazılacak${o.geri_cekilecek ? `, otomatik aşamada yazılmış ${o.geri_cekilecek} değişiklik geri çekilecek` : ""}.\n${o.kok}\n\n` +
+    const klasor = S.planKlasor;
+    const o = await api("/api/uygula/ozet?klasor=" + encodeURIComponent(klasor));
+    const hedef = o.wp ? `${o.wp.site} · ${o.wp.kullanici}` : o.kok;
+    const ileti = `${o.yazilacak} değişiklik siteye yazılacak${o.geri_cekilecek ? `, otomatik aşamada yazılmış ${o.geri_cekilecek} değişiklik geri çekilecek` : ""}.\n${hedef}\n\n` +
       (o.zaten ? `Otomatik aşamada ${o.zaten} değişiklik zaten yazıldı.\n\n` : "") +
-      "İlk yazmadan önce tam yedek alınır; Sonuçlar ekranından geri alınabilir. Ardından site yeniden taranır. Bu işlem yarıda kesilemez.";
-    if (await sor("Siteye yazılsın mı?", ileti, "Siteye yaz", true)) await api("/api/uygula", { klasor: S.planKlasor });
+      (o.wp ? "İlk yazmadan önce plandaki alanlar yedeklenir. " : "İlk yazmadan önce tam yedek alınır. ") +
+      "Uygulama Sonuçlar ekranından geri alınabilir. Ardından site yeniden taranır. Bu işlem yarıda kesilemez.";
+    const onay = await sor("Siteye yazılsın mı?", ileti, "Siteye yaz", true, o.wp);
+    if (onay) await api("/api/uygula", { klasor, wp: wpGirdisi(o.wp, onay) });
   });
 }
 EKRANLAR.onay = async function () {
@@ -518,8 +553,8 @@ async function altSonucCiz(x) {
       <span class="bosluk" style="flex:1"></span>
       ${x.tur === "Yönetici" ? `<button class="btn" id="s-plan">${ikon("check-check")}Planı aç</button>` : ""}
       <button class="btn" id="s-klasor">${ikon("folder-open")}Klasör</button>
-      <button class="btn tehlike" id="s-geri" data-is ${g && g.alinabilir ? "" : "data-kapali disabled"} title="${g && g.alinabilir ? `${e(g.site)}: son uygulama ${e(g.zaman)} (${e(g.sonuc)})` : "Bu site için geri alınacak uygulama yok"}">${ikon("undo-2")}Son uygulamayı geri al</button></div>
-    ${S.rapor ? `<iframe id="rapor-cerceve" title="Rapor" src="/rapor?klasor=${encodeURIComponent(x.klasor)}&dosya=${encodeURIComponent(S.rapor)}"></iframe>` : `<div class="bos" style="margin:0 24px 18px"><h2>Bu klasörde rapor yok</h2><p>Tarama yarıda kalmış ya da bir deneyin parçası olabilir.</p></div>`}`;
+      <button class="btn tehlike" id="s-geri" data-is ${g && g.alinabilir ? "" : "data-kapali disabled"} title="${g && g.alinabilir ? `${e(g.site)}: son uygulama ${e(g.zaman)} (${e(g.sonuc)})` : "Bu site için geri alınacak uygulama yok"}">${ikon("undo-2")}${g && g.kismi ? "Geri almayı yeniden dene" : "Son uygulamayı geri al"}</button></div>
+    ${S.rapor ? `<iframe id="rapor-cerceve" title="Rapor" sandbox="allow-same-origin" src="/rapor?klasor=${encodeURIComponent(x.klasor)}&dosya=${encodeURIComponent(S.rapor)}"></iframe>` : `<div class="bos" style="margin:0 24px 18px"><h2>Bu klasörde rapor yok</h2><p>Tarama yarıda kalmış ya da bir deneyin parçası olabilir.</p></div>`}`;
   $$("[data-rapor]", k).forEach((b) => { b.onclick = () => { S.rapor = b.dataset.rapor; altSonucCiz(x); }; });
   const pl = $("#s-plan"); if (pl) pl.onclick = () => dene(async () => { await api("/api/plan/sec", { klasor: x.klasor }); await planYukle(x.klasor); S.sekme = "bekleyen"; git("onay"); });
   $("#s-klasor").onclick = () => dene(() => api("/api/klasor-ac", { klasor: x.klasor }));
@@ -527,8 +562,11 @@ async function altSonucCiz(x) {
   isCiz();
 }
 async function geriAl(x, g) {
-  if (!await sor("Son uygulama geri alınsın mı?", `${g.sonuc} uygulamasıyla yazılan dosyalar yedekten geri yüklenecek:\n${g.kok}`, "Geri al", true)) return;
-  await dene(() => api("/api/geri-al", { klasor: x.klasor }));
+  const hedef = g.wp ? `${g.wp.site} · ${g.wp.kullanici}` : g.kok;
+  const ileti = `${g.sonuc} uygulamasında yazılan ${g.wp ? "alanlar" : "dosyalar"} yedekten geri yüklenecek.\n${hedef}`;
+  const onay = await sor(g.kismi ? "Geri alma yeniden denensin mi?" : "Son uygulama geri alınsın mı?",
+    ileti, "Geri al", true, g.wp);
+  if (onay) await dene(() => api("/api/geri-al", { klasor: x.klasor, sonuc: g.sonuc, wp: wpGirdisi(g.wp, onay) }));
 }
 function karsilastirCiz() {
   const [a, b] = S.karsilastir.map((k) => S.sonuclar.find((x) => x.klasor === k));
@@ -614,11 +652,14 @@ EKRANLAR.ayarlar = async function () {
     ${hata}
     ${bol("Proje", "yonet.py'nin bulunduğu klasör. Betikler ve sonuçlar buradan okunur.", `<label class="alan"><span>Proje klasörü</span><span class="yan" style="font-weight:400"><input type="text" id="a-proje_koku" value="${e(a.proje_koku)}" spellcheck="false"><button class="btn" id="a-gozat" type="button">${ikon("folder-open")}Gözat</button></span></label>`)}
     ${bol("Dil modeli", "Yalnızca bu makinedeki LM Studio kullanılır.", alan("lm_url", "LM Studio adresi") + alan("sohbet_modeli", "Varsayılan sohbet modeli") + alan("gomme_modeli", "Varsayılan gömme modeli"))}
-    ${bol("Varsayılan site", "Analiz ekranında hazır gelir.", alan("site_url", "Site adresi") + alan("site_koku", "Site kök klasörü"))}
+    ${bol("Varsayılan site", "Analiz ekranında hazır gelir.",
+      `<label class="alan"><span>Varsayılan hedef</span><select id="a-hedef_turu"><option value="yerel">Yerel klasör</option><option value="wordpress" ${a.hedef_turu === "wordpress" ? "selected" : ""}>WordPress sitesi</option></select></label>`
+      + alan("site_url", "Yerel hedefte site adresi") + alan("site_koku", "Site kök klasörü")
+      + alan("wp_site", "WordPress site adresi") + alan("wp_kullanici", "WordPress kullanıcı adı"))}
     ${bol("Yerel sunucular", "Yalnızca 127.0.0.1'de çalışır.", alan("test_portu", "Test sitesi portu") + alan("web_portu", "Tarayıcı arayüzü portu") + `<div class="eylemler" style="justify-content:flex-start"><button class="btn" id="a-web-baslat" ${d.web ? "disabled" : ""}>${ikon("play")}Tarayıcı arayüzünü başlat</button><button class="btn" id="a-web-durdur" ${d.web_bizim ? "" : "disabled"}>${ikon("square")}Durdur</button><button class="btn" id="a-web-ac" ${d.web ? "" : "disabled"}>${ikon("external-link")}Aç</button></div>`)}
     ${bol("Görünüm ve ses", "", `<div class="bolumlu" role="group" aria-label="Tema"><button id="a-acik" aria-pressed="${S.tema === "acik"}">Açık</button><button id="a-koyu" aria-pressed="${S.tema === "koyu"}">Koyu</button></div><label class="onay-kutu"><input type="checkbox" id="a-ses" ${a.ses ? "checked" : ""}>İş bitince, hata olunca ses çal</label>`)}
     ${bol("Yönetici modu", "Kapalıyken siteye onay verilmeyen hiçbir değişiklik yazılmaz.", `<label class="onay-kutu genis" title="Açıksa güven eşiğini geçen düzeltmeler tarama sonunda onay beklemeden siteye yazılır"><input type="checkbox" id="a-oto_uygula" ${a.oto_uygula ? "checked" : ""}>Güven eşiğini geçen düzeltmeleri onaysız uygula</label>`)}`;
-  const kaydetVeri = () => { const v = {}; for (const k of ["proje_koku", "lm_url", "sohbet_modeli", "gomme_modeli", "site_url", "site_koku", "test_portu", "web_portu"]) v[k] = document.getElementById("a-" + k).value; v.ses = $("#a-ses").checked; v.oto_uygula = $("#a-oto_uygula").checked; return v; };
+  const kaydetVeri = () => { const v = {}; for (const k of ["proje_koku", "lm_url", "sohbet_modeli", "gomme_modeli", "hedef_turu", "site_url", "site_koku", "wp_site", "wp_kullanici", "test_portu", "web_portu"]) v[k] = document.getElementById("a-" + k).value; v.ses = $("#a-ses").checked; v.oto_uygula = $("#a-oto_uygula").checked; return v; };
   $("#a-kaydet").onclick = () => dene(async () => { const r = await api("/api/ayarlar", kaydetVeri()); S.ayar = r.ayar; S.ayarHatalari = []; S.form = null; ciz(); });
   $("#a-varsayilan").onclick = async () => { const proje = $("#a-proje_koku").value; S.ayar = { ...S.varsayilan, proje_koku: proje }; ciz(); };
   $("#a-gozat").onclick = () => klasorSec((v) => { $("#a-proje_koku").value = v; });

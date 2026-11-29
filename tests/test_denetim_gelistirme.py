@@ -428,3 +428,66 @@ def test_og_duzeltmesi_sayfanin_gorselini_og_image_yapar():
     html = html_yap(govde='<img src="/ikon.svg" alt=""><img src="/foto.jpg" alt="Kampüs">')
     yeni, uygulanan = kural_duzelt(html, ["og_etiketleri_yok"], "https://a.com/x", "tr")
     assert 'content="https://a.com/foto.jpg"' in yeni and "og:image" in uygulanan[0]
+
+
+@pytest.mark.parametrize("ssl_zorunlu", [False, True])
+def test_onbelleksiz_sayfa_getirme_basliklari_yonlendirmede_korunur(monkeypatch, ssl_zorunlu):
+    istekler = []
+
+    def sahte_get(adres, **kwargs):
+        istekler.append(kwargs.get("headers"))
+        return _Yanit(301, "/son") if adres.endswith("/ilk") else _Yanit()
+
+    monkeypatch.setattr(canli._oturum, "get", sahte_get)
+    assert canli.sayfa_getir("https://ornek.test/ilk", ssl_zorunlu=ssl_zorunlu, onbelleksiz=True)["basarili"]
+    assert istekler == [{"Cache-Control": "no-cache", "Pragma": "no-cache"}] * 2
+
+
+def test_render_wordpress_kimlik_bilgilerini_alt_surece_aktarmiyor(monkeypatch):
+    from subprocess import CompletedProcess
+    from seo_app import render
+
+    monkeypatch.setenv("SEO_WP_PAROLA", "sahte-parola")
+    monkeypatch.setenv("SEO_WP_HEDEF", "sahte-hedef")
+    monkeypatch.setattr(render, "tarayici_bul", lambda: "sahte-tarayici")
+
+    def calistir(komut, *, env, **kwargs):
+        assert "SEO_WP_PAROLA" not in env and "SEO_WP_HEDEF" not in env
+        return CompletedProcess(komut, 0, stdout=b"<html></html>")
+
+    monkeypatch.setattr(render.subprocess, "run", calistir)
+    assert render.render_et("https://ornek.test/", "test") == ("<html></html>", None)
+
+
+def test_sonradan_wordpress_izi_gorulurse_sitemap_tohumu_eklenir(monkeypatch, tmp_path):
+    sahte_canli(monkeypatch, _site(4))
+    monkeypatch.setattr(canli, "canli_denetim", lambda getirme, *a, **kw: (
+        [], {"wordpress": True} if getirme["url"].endswith(("/a", "/b")) else {}))
+    cagrilar = []
+
+    def sitemap(*args, wp=False, **kwargs):
+        cagrilar.append(wp)
+        return {"gecerli": wp, "tohumlar": ["https://ornek.com/s"] if wp else []}
+
+    monkeypatch.setattr(canli, "sitemap_bilgisi", sitemap)
+    rapor = boru.topluca_analiz([{"url": "ornek.com"}],
+                                {"yalnizca_denetim": True, "tarama_modu": "site", "bekleme_sn": 0},
+                                str(tmp_path), tmp_path / "sonuclar")
+
+    assert cagrilar == [False, True]
+    assert any(k["ad"] == "https://ornek.com/s" and k["kesif_kaynagi"] == "sitemap" for k in rapor)
+
+
+def test_wordpress_sitemap_gecerli_olmayan_xml_kokunu_atlar(monkeypatch):
+    canli.onbellek_temizle()
+    istenen = _yonlendirmeler(monkeypatch, {
+        "https://wp.test/sitemap.xml": _Akis(b"<html><title>Yok</title></html>"),
+        "https://wp.test/sitemap_index.xml": _Akis(b"<empty/>"),
+        "https://wp.test/wp-sitemap.xml": _Akis(b"<urlset><url><loc>https://wp.test/sayfa</loc></url></urlset>"),
+    })
+
+    sonuc = canli.sitemap_bilgisi("https://wp.test", {}, wp=True)
+
+    assert len(istenen) == 3 and sonuc["gecerli"]
+    assert sonuc["acilan"] == ["https://wp.test/wp-sitemap.xml"] and sonuc["hatali_adresler"] == []
+    assert sonuc["tohumlar"] == ["https://wp.test/sayfa"]

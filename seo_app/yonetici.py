@@ -19,20 +19,23 @@ Bir yonetici calismasinin klasoru (sonuclar/<site>/sonuc_<tarih_saat>/):
   bulgu_durumlari.json                her bulgunun durumu ve asama metrikleri
   yonetici_raporu.json / .html        uc asamali rapor
 """
+import base64
 import json
+import os
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import canli, duzeltme, geri_bildirim, puanlama
+from . import canli, duzeltme, geri_bildirim, puanlama, wp_kopru, wp_kopru_dogrula, wp_plan
 from . import kategoriler as kat
 from . import rapor as rapor_modulu
 from .boru import site_adi, topluca_analiz, zaman_damgasi
 from .cikarma import url_anahtari
 from .kurallar import ACIKLAMA, CIDDIYET_AGIRLIK
-from .yazma import YerelDosyaAdaptoru, YolGuvenligiHatasi
+from .yazma import YerelDosyaAdaptoru, YolGuvenligiHatasi, adaptor_olustur, yerine_koy
 from .yz_oneri import YZIstemcisi
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
@@ -49,18 +52,84 @@ def _json_oku(yol):
     return json.loads(Path(yol).read_text(encoding="utf-8"))
 
 
+def _atomik_yaz(yol, veri):
+    """Baytlari ayni klasordeki gecici dosyaya yazip yerine koyar: yarida kalirsa eski dosya oldugu gibi kalir."""
+    yol = Path(yol)
+    fd, gecici = tempfile.mkstemp(dir=yol.parent, prefix=".yaziliyor_")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(veri)
+            f.flush()
+            os.fsync(f.fileno())
+        yerine_koy(gecici, yol)
+    except BaseException:
+        Path(gecici).unlink(missing_ok=True)
+        raise
+
+
 def _json_yaz(yol, veri):
-    Path(yol).write_text(json.dumps(veri, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    # os.linesep: metin kipinde yazilan dosyalarla ayni baytlar
+    metin = json.dumps(veri, ensure_ascii=False, indent=2, default=str)
+    _atomik_yaz(yol, metin.replace("\n", os.linesep).encode("utf-8"))
 
 
-def hedef_dogrula(kok, temel_url, sonuc_kok=None):
-    """Yonetici modunun yazacagi hedefi denetler; (adaptor, temel_url) dondurur.
-    Kok var olmali; aracin kendi klasorunu ya da sonuc klasorunu kapsayamaz; temel adres http(s) olmali."""
-    if not kok or not str(kok).strip():
+def _wp_adaptoru(wp, temel, alanlar, oturum):
+    if not isinstance(wp, dict):
+        raise YoneticiHatasi("WordPress hedef tanımı geçersiz.")
+    site = wp.get("site")
+    kullanici = wp.get("kullanici") or os.environ.get("SEO_WP_KULLANICI", "")
+    if not isinstance(site, str) or not site.strip():
+        raise YoneticiHatasi("WordPress sitesi belirtilmeli.")
+    if not isinstance(kullanici, str) or not kullanici.strip():
+        raise YoneticiHatasi("WordPress kullanıcı adı belirtilmeli.")
+    site, kullanici = site.strip().rstrip("/"), kullanici.strip()
+    try:
+        wp_adresi = urlsplit(site)
+        _ = wp_adresi.port
+    except ValueError:
+        raise YoneticiHatasi("WordPress site adresi geçersiz.") from None
+    if wp_adresi.hostname != temel.hostname:
+        raise YoneticiHatasi("WordPress sitesi ve temel adres aynı ana makinede olmalı.")
+
+    parola = os.environ.get("SEO_WP_PAROLA")
+    if not parola:
+        raise YoneticiHatasi("WordPress uygulama parolası verilmedi (SEO_WP_PAROLA).")
+    if (bag := os.environ.get("SEO_WP_HEDEF")) is not None:
+        try:
+            beklenen = json.loads(bag)
+        except ValueError:
+            beklenen = None
+        if beklenen != [site, kullanici]:
+            raise YoneticiHatasi("WordPress parolası bu hedef için verilmedi.")
+    try:
+        return adaptor_olustur("wordpress", site_url=site, kullanici=kullanici, parola=parola,
+                               alanlar=alanlar, oturum=oturum)
+    except YolGuvenligiHatasi as e:
+        raise YoneticiHatasi(str(e).replace(parola, "[gizlendi]")) from None
+
+
+def hedef_dogrula(kok, temel_url, sonuc_kok=None, wp=None, alanlar=(), oturum=None):
+    """Yonetici modunun yazacagi hedefi denetler; (adaptor, temel_url) dondurur."""
+    if wp is None and "SEO_WP_HEDEF" in os.environ:
+        raise YoneticiHatasi("WordPress hedefi doğrulanamadı; işlemi yeniden açın.")
+    if wp is None and (not kok or not str(kok).strip()):
         raise YoneticiHatasi("Yönetici modu için site kök klasörü belirtilmeli.")
-    p = urlsplit((temel_url or "").strip())
+    if wp is not None and not isinstance(temel_url, str):
+        raise YoneticiHatasi("WordPress temel adresi geçersiz.")
+    adres = (temel_url or "").strip()
+    try:
+        p = urlsplit(adres)
+        if wp is not None:
+            _ = p.port
+    except ValueError:
+        raise YoneticiHatasi("Temel adres geçersiz.") from None
     if p.scheme not in ("http", "https") or not p.netloc:
         raise YoneticiHatasi("Temel adres http:// ya da https:// ile başlayan tam bir adres olmalı.")
+    taban = p.scheme + "://" + p.netloc + (p.path if p.path.endswith("/") else (p.path or "") + "/")
+    if wp is not None:
+        if not p.hostname or any(k in adres for k in "@?#"):
+            raise YoneticiHatasi("WordPress temel adresi kimlik bilgisi, sorgu ya da parça içeremez.")
+        return _wp_adaptoru(wp, p, alanlar, oturum), taban
     kok_yolu = Path(str(kok).strip())
     if not kok_yolu.is_absolute():
         kok_yolu = PROJE_KOK / kok_yolu
@@ -80,8 +149,19 @@ def hedef_dogrula(kok, temel_url, sonuc_kok=None):
         adaptor = YerelDosyaAdaptoru(cozulmus)
     except (FileNotFoundError, YolGuvenligiHatasi) as e:
         raise YoneticiHatasi(str(e)) from e
-    taban = p.scheme + "://" + p.netloc + (p.path if p.path.endswith("/") else (p.path or "") + "/")
     return adaptor, taban
+
+
+def adaptor_kur(tanim, temel_url, sonuc_kok, alanlar=(), oturum=None):
+    """Plan veya son uygulama kaydindaki tanimdan, kimligi yeniden okuyarak adaptor kurar."""
+    if not isinstance(tanim, dict):
+        raise YoneticiHatasi("Uygulama kaydındaki hedef tanımı geçersiz.")
+    tur = tanim.get("tur")
+    if tur == "yerel" or (tur is None and "kok" in tanim):
+        return hedef_dogrula(tanim.get("kok"), temel_url, sonuc_kok)
+    if tur == "wordpress":
+        return hedef_dogrula(None, temel_url, sonuc_kok, wp=tanim, alanlar=alanlar, oturum=oturum)
+    raise YoneticiHatasi("Uygulama kaydındaki hedef türü desteklenmiyor.")
 
 
 def adresleri_denetle(hedefler, temel_url):
@@ -105,25 +185,42 @@ def _site_klasoru(hedefler, sonuc_kok):
 
 
 def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok, gunluk=None, zaman=None,
-                   tarama_kancalari=None):
+                   tarama_kancalari=None, wp=None, oturum=None, kopru_degerleri=None):
     """Baslangic taramasi + degisiklik plani. Varsayilan olarak siteye hicbir sey yazilmaz: her degisiklik
     onay ekraninda kullanicinin onayini bekler. ayarlar["oto_uygula"] True ise otomatik asama da calisir:
     guven esigini gecen ve zorunlu onay kuralina girmeyen degisiklikler yedek alinarak hemen yazilir ve
     site yeniden taranir. (klasor, plan) dondurur."""
     yaz = gunluk or (lambda m: None)
-    adaptor, temel_url = hedef_dogrula(kok, temel_url, sonuc_kok)
+    adaptor, temel_url = hedef_dogrula(kok, temel_url, sonuc_kok, wp=wp, oturum=oturum)
+    wordpress = adaptor.tur == "wordpress"
+    kopru = {}
+    if kopru_degerleri is not None:
+        if not wordpress:
+            raise YoneticiHatasi("Köprü ayarları yalnızca WordPress hedefinde kullanılabilir.")
+        try:
+            kopru = {"kopru_degerleri": wp_kopru.degerleri_dogrula(kopru_degerleri)}
+        except (ValueError, TypeError) as e:
+            raise YoneticiHatasi(str(e)) from None
     adresleri_denetle(hedefler, temel_url)
     zaman = zaman or zaman_damgasi()
     # analiz standart modla aynidir; YZ onerileri plan asamasinda uretilir (taramada model cagrilmaz)
     tarama_ayarlari = {**ayarlar, "yalnizca_denetim": True, "model": None}
+    if wordpress:
+        tarama_ayarlari["wp_etkin_yoklama"] = False
     rapor = topluca_analiz(hedefler, tarama_ayarlari, ogretme_klasoru, sonuc_kok, alt_yol=zaman, gunluk=yaz,
                            **(tarama_kancalari or {}))
     klasor = _site_klasoru(hedefler, sonuc_kok) / zaman
     bulgular = _json_oku(klasor / "site_geneli.json") if (klasor / "site_geneli.json").exists() else []
     yaz("Değişiklik planı hazırlanıyor (siteye henüz hiçbir şey yazılmıyor)")
-    plan = duzeltme.plan_uret(rapor, bulgular, adaptor, temel_url, ayarlar.get("dil", "tr"),
-                              yz_istemcisi(ayarlar, ogretme_klasoru), gunluk=yaz, esik=ayarlar.get("oto_esik"))
-    oto_uygula = bool(ayarlar.get("oto_uygula", False))
+    planlayici = wp_plan.plan_uret if wordpress else duzeltme.plan_uret
+    plan = planlayici(rapor, bulgular, adaptor, temel_url, ayarlar.get("dil", "tr"),
+                      yz_istemcisi(ayarlar, ogretme_klasoru), gunluk=yaz, esik=ayarlar.get("oto_esik"), **kopru)
+    if wordpress:
+        plan["notlar"] = ["Sayfa önbelleği varsa değişikliklerin rapora yansıması gecikebilir."]
+        for bulgu in plan["ek_bulgular"]:
+            kod = bulgu["sorun"]
+            plan["notlar"].append(f"{kat.aciklama(kod)}. {kat.duzeltme_metni(kod)}")
+    oto_uygula = not wordpress and bool(ayarlar.get("oto_uygula", False))
     plan["oto_uygula"] = oto_uygula
     if not oto_uygula:
         # esigi gecmek onay yerine gecmez: "otomatik" isareti kalkar, guven puani bilgi olarak kalir
@@ -146,7 +243,8 @@ def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok
             "(önce tam yedek alınır)")
         # yeniden tarama arayuzun ilerleme kancalarini almaz: baslangic sonuclarinin uzerine yazmasin
         iptal = {k: v for k, v in (tarama_kancalari or {}).items() if k == "iptal"}
-        asama_uygula(klasor, plan, {}, "otomatik", sonuc_kok, yaz, tekrar_tara=True, tarama_kancalari=iptal)
+        asama_uygula(klasor, plan, {}, "otomatik", sonuc_kok, yaz, tekrar_tara=True, tarama_kancalari=iptal,
+                      oturum=oturum)
     else:
         rapor_uret(klasor, plan)
     return klasor, plan
@@ -204,6 +302,39 @@ def _son_uygulama_yolu(site_klasoru):
     return Path(site_klasoru) / "son_uygulama.json"
 
 
+def _isaret_coz(ham):
+    """Isaret baytlarinin sozlugu; okunamiyorsa bos sozluk."""
+    try:
+        bilgi = json.loads(ham)
+    except (TypeError, ValueError):
+        return {}
+    return bilgi if isinstance(bilgi, dict) else {}
+
+
+def _ayni_klasor(a, b):
+    return bool(a and b) and Path(a).resolve() == Path(b).resolve()
+
+
+def _gomulu_isaret(bilgi):
+    """Kesinlesmemis isaretin tasidigi onceki isaretin baytlari; yoksa None. "onceki_isaret" anahtari
+    yalnizca yazdigi henuz kesinlesmemis calismanin isaretinde bulunur (onceki isaret yoksa degeri null)."""
+    try:
+        return base64.b64decode(bilgi["onceki_isaret"], validate=True)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _donulecek_isaret(ham, klasor, plan):
+    """Bu asama hicbir sey yazmazsa yerine konacak isaret baytlari (None: isaret yok).
+    Ayni calismanin yazmadan kesilen denemesinden kalan isaret yerine onun tasidigi onceki isaret doner.
+    Calisma daha once yazdiysa (ya da yazmis olabilirse) kendi isareti kalir: yazdiklari sahipsiz kalmasin."""
+    bilgi = _isaret_coz(ham)
+    yazmis_olabilir = plan.get("dosya_yaziliyor") or any(a.get("dosyalar") for a in _asamalar(plan))
+    if "onceki_isaret" in bilgi and _ayni_klasor(bilgi.get("sonuc"), klasor) and not yazmis_olabilir:
+        return _gomulu_isaret(bilgi)
+    return ham
+
+
 ASAMA_ADI = {"baslangic": "Başlangıç", "otomatik": "Otomatik düzeltmeler sonrası",
              "onayli": "Onaylı düzeltmeler sonrası", "geri_alma": "Geri alma sonrası"}
 TARAMA_KLASORU = {"otomatik": "sonra_otomatik", "onayli": "sonra", "geri_alma": "geri_alma"}
@@ -229,11 +360,24 @@ def _tekrar_tara(plan, alt, sonuc_kok, yaz, tarama_kancalari):
     # ayni surecteki onceki taramanin robots.txt / sitemap / yoklama onbellegi yazilan dosyalari gizler
     canli.onbellek_temizle()
     tarama = plan["tarama"]
-    topluca_analiz(tarama["hedefler"], tarama["ayarlar"], tarama["ogretme_klasoru"], sonuc_kok,
-                   alt_yol=tarama["zaman"] + "/" + alt, gunluk=yaz, **(tarama_kancalari or {}))
+    ayarlar = {**tarama["ayarlar"], "onbelleksiz": True}
+    kayitlar = topluca_analiz(tarama["hedefler"], ayarlar, tarama["ogretme_klasoru"], sonuc_kok,
+                              alt_yol=tarama["zaman"] + "/" + alt, gunluk=yaz, **(tarama_kancalari or {}))
+    if alt != TARAMA_KLASORU["geri_alma"]:
+        kopru_sonucu = wp_kopru_dogrula.dogrula(plan, kayitlar or [])
+        if kopru_sonucu:
+            plan["kopru_dogrulama"] = kopru_sonucu
 
 
-def asama_uygula(klasor, plan, kararlar, asama, sonuc_kok, gunluk=None, tekrar_tara=True, tarama_kancalari=None):
+def _yarim_asama_denetle(plan):
+    """Yazarken kesilmis asamanin uzerine yazilmaz: asama kaydi olmadigi icin onceki olcum gecerli sanilir,
+    kesilen duzenlemeler de uygulanmis gorunebilirdi. Geri alma her zaman mumkundur."""
+    if plan.get("yarim_asama"):
+        raise YoneticiHatasi("Önceki uygulama yarıda kaldı. Önce geri alın, sonra siteyi yeniden tarayın.")
+
+
+def asama_uygula(klasor, plan, kararlar, asama, sonuc_kok, gunluk=None, tekrar_tara=True, tarama_kancalari=None,
+                 oturum=None):
     """Bir uygulama asamasini yurutur: ilk yazmadan once tam yedek, uygulama + gunluk + diff, dosya
     yazildiysa sitenin yeniden taranmasi, bulgu durumlari ve raporlar. (asama kaydi, rapor) dondurur.
 
@@ -241,35 +385,96 @@ def asama_uygula(klasor, plan, kararlar, asama, sonuc_kok, gunluk=None, tekrar_t
     bu yuzden yeniden kontrol yalnizca degisen sayfalarla sinirlanmaz, site bastan taranir."""
     yaz = gunluk or (lambda m: None)
     klasor = Path(klasor)
+    _yarim_asama_denetle(plan)
     hedef = plan["hedef"]
-    adaptor, temel_url = hedef_dogrula(hedef["adaptor"]["kok"], hedef["temel_url"], sonuc_kok)
+    if asama == "otomatik" and hedef["adaptor"].get("tur") == "wordpress":
+        raise YoneticiHatasi("WordPress değişiklikleri kullanıcı onayı gerektirir.")
+    adaptor, temel_url = adaptor_kur(hedef["adaptor"], hedef["temel_url"], sonuc_kok,
+                                     (plan.get("dosya_hashleri") or {}).keys(), oturum)
+    if plan.get("kopru_plan_revizyonlari"):
+        adaptor.kopru_beklenen_revizyonlar = {
+            **plan["kopru_plan_revizyonlari"], **(plan.get("kopru_revizyonlari") or {})}
     yedek = klasor / "yedek"
     ilk_yedek = not (yedek / "manifest.json").exists()
-    ozet = duzeltme.uygula(plan, kararlar, adaptor, yedek, klasor / "uygulama_gunlugu.jsonl", asama=asama)
-    if ilk_yedek and ozet["yedek"]:
-        yaz("Uygulama öncesi sitenin tam yedeği alındı: " + ozet["yedek"])
+    isaret = _son_uygulama_yolu(klasor.parent)
+    onceki_isaret = _donulecek_isaret(isaret.read_bytes() if isaret.exists() else None, klasor, plan)
+    onceki_asamalar = [a["ad"] for a in _asamalar(plan)]
+    yazma_basladi = False
+
+    def isaretle(zaman, **ek):
+        _json_yaz(isaret, {
+            "sonuc": str(klasor), "yedek": str(yedek), "adaptor": adaptor.tanim(), "temel_url": temel_url,
+            "zaman": zaman, "durum": "uygulandi", "asamalar": onceki_asamalar + [asama], **ek})
+
+    def isareti_geri_koy():
+        if onceki_isaret is not None:
+            _atomik_yaz(isaret, onceki_isaret)
+        else:
+            isaret.unlink(missing_ok=True)
+
+    def ara_kayit(yazilacak):
+        nonlocal yazma_basladi
+        # surec her an sonlandirilabilir (masaustundeki Iptal): ilk yazmadan once plan (niyetle) ve geri alma
+        # isareti diskte olur; sonra her yazmadan once ve her sonuctan sonra plan yenilenir. Isaret plandan
+        # once yazilir: "yarim_asama" yeniden calistirmayi engelliyorsa geri alma mutlaka mumkun olsun.
+        # Yazilip yazilmadigi kesinlesene kadar isaret onceki isareti de tasir: calisma hicbir sey yazmadan
+        # kesilirse onceki calismanin geri alinabilirligi kaybolmasin
+        if yazilacak and not plan.get("yarim_asama"):
+            isaretle(time.strftime("%Y-%m-%d %H:%M:%S"), onceki_isaret=None if onceki_isaret is None else
+                     base64.b64encode(onceki_isaret).decode("ascii"))
+            plan["yarim_asama"] = asama
+        if plan.get("yarim_asama"):
+            revizyonlar = getattr(adaptor, "kopru_yazilan_revizyonlar", None)
+            if revizyonlar:
+                plan.setdefault("kopru_revizyonlari", {}).update(revizyonlar)
+            _json_yaz(klasor / "degisiklikler.json", plan)
+        yazma_basladi = yazma_basladi or yazilacak
+
+    try:
+        ozet = duzeltme.uygula(plan, kararlar, adaptor, yedek, klasor / "uygulama_gunlugu.jsonl", asama=asama,
+                               ara_kayit=ara_kayit)
+    except Exception as e:
+        # yazma hic baslamadiysa planin bu hali de diske yazilmamistir: yalnizca isaret geri konur
+        if plan.get("yarim_asama") and not yazma_basladi:
+            del plan["yarim_asama"]
+            isareti_geri_koy()
+        if adaptor.tur == "wordpress" and ilk_yedek and not yazma_basladi and isinstance(e, FileNotFoundError):
+            raise YoneticiHatasi("WordPress yedeği hazırlanırken bir alan veya dosya bulunamadı. "
+                                 "Siteyi yeniden tarayın.") from None
+        raise
+    yazildi_mi = plan.pop("yarim_asama", None) is not None       # en az bir yazma denendi
+    belirsiz = plan.get("dosya_yaziliyor") or {}
     zaman = time.strftime("%Y-%m-%d %H:%M:%S")
     kayit = {"ad": asama, "zaman": zaman, "yeni_uygulanan": ozet["yeni_uygulanan"],
              "geri_cekilen": ozet["geri_cekilen"],
-             "dosyalar": {d: {k: v[k] for k in ("once", "sonra")} for d, v in ozet["dosyalar"].items()}}
+             "dosyalar": {d: {k: v[k] for k in ("once", "sonra")} for d, v in ozet["dosyalar"].items()},
+             # dosya yazilmadiysa site degismedi ve onceki olcum gecerlidir; yazildi (ya da yazilmis
+             # olabilir) ama taranmadiysa olcum yoktur
+             "tarama": None if ozet["dosyalar"] or belirsiz else _son_tarama(plan)}
+    plan.setdefault("asamalar", []).append(kayit)
+    # yeniden taramadan once: tarama coker ya da iptal edilirse dosya_guncel (geri almanin aracin kendi
+    # yazdigini tanimasi icin gerekir) ve asama kaydi kaybolmasin
+    _json_yaz(klasor / "degisiklikler.json", plan)
+    if ilk_yedek and ozet["yedek"]:
+        yaz("Uygulama öncesi sitenin tam yedeği alındı: " + ozet["yedek"])
     if ozet["dosyalar"]:
         with (klasor / "uygulanan.diff").open("a", encoding="utf-8") as f:
             f.write(f"# ===== Aşama: {ASAMA_ADI[asama]} ({zaman}) =====\n" +
                     "".join(v["diff"] for v in ozet["dosyalar"].values()))
-        _json_yaz(_son_uygulama_yolu(klasor.parent), {
-            "sonuc": str(klasor), "yedek": str(yedek), "adaptor": adaptor.tanim(), "temel_url": temel_url,
-            "zaman": zaman, "durum": "uygulandi", "asamalar": [a["ad"] for a in _asamalar(plan)] + [asama]})
+    if yazildi_mi and (ozet["dosyalar"] or belirsiz):
+        isaretle(zaman)
+    elif yazildi_mi:                                   # hicbir sey yazilmadigi kesin
+        isareti_geri_koy()
     yaz(f"{ASAMA_ADI[asama]}: {ozet['yeni_uygulanan']} değişiklik uygulandı"
         + (f", {ozet['geri_cekilen']} değişiklik geri çekildi" if ozet["geri_cekilen"] else "")
         + f" ({len(ozet['dosyalar'])} dosya yazıldı).")
-    if ozet["dosyalar"] and tekrar_tara:
+    if belirsiz:
+        yaz("UYARI: yazma sonucu kesinleşmeyen alanlar var (geri alma bunları da denetler): " +
+            ", ".join(sorted(belirsiz)))
+    if (ozet["dosyalar"] or belirsiz) and tekrar_tara:
         yaz("Düzeltmelerin etkisini ölçmek için site yeniden taranıyor")
         _tekrar_tara(plan, TARAMA_KLASORU[asama], sonuc_kok, yaz, tarama_kancalari)
         kayit["tarama"] = TARAMA_KLASORU[asama]
-    else:
-        # dosya yazilmadiysa site degismedi ve onceki olcum gecerlidir; yazildi ama taranmadiysa olcum yoktur
-        kayit["tarama"] = None if ozet["dosyalar"] else _son_tarama(plan)
-    plan.setdefault("asamalar", []).append(kayit)
     _json_yaz(klasor / "degisiklikler.json", plan)
     _uygulama_ozeti_yaz(klasor, plan, kararlar)
     return kayit, rapor_uret(klasor, plan)
@@ -294,18 +499,21 @@ def _uygulama_ozeti_yaz(klasor, plan, kararlar):
         "geri_alindi": plan.get("geri_alindi")})
 
 
-def uygula_ve_dogrula(klasor, kararlar, sonuc_kok, gunluk=None, tekrar_tara=True, tarama_kancalari=None):
+def uygula_ve_dogrula(klasor, kararlar, sonuc_kok, gunluk=None, tekrar_tara=True, tarama_kancalari=None,
+                       oturum=None):
     """Onayli asama: kullanicinin kararlari (onay / ret / duzenleme) uygulanir; otomatik asamada yazilmis
     bir degisiklik reddedildiyse geri cekilir. Ardindan site yeniden taranir ve raporlar guncellenir."""
     yaz = gunluk or (lambda m: None)
     klasor = Path(klasor)
     plan = _json_oku(klasor / "degisiklikler.json")
     if plan.get("geri_alindi"):
-        raise YoneticiHatasi("Bu planın uygulaması geri alındı. Yeni değişiklikler için siteyi yeniden tarayın.")
+        raise YoneticiHatasi("Bu planın uygulaması " + ("kısmen " if plan["geri_alindi"].get("atlanan") else "") +
+                             "geri alındı. Yeni değişiklikler için siteyi yeniden tarayın.")
     if asama_yapildi_mi(plan, "onayli") or ((klasor / "uygulama.json").exists() and not _asamalar(plan)):
         raise YoneticiHatasi("Bu plan zaten uygulandı. Yeni değişiklikler için siteyi yeniden tarayın.")
+    _yarim_asama_denetle(plan)
     kararlari_kaydet(klasor, kararlar)
-    _, rapor = asama_uygula(klasor, plan, kararlar, "onayli", sonuc_kok, yaz, tekrar_tara, tarama_kancalari)
+    _, rapor = asama_uygula(klasor, plan, kararlar, "onayli", sonuc_kok, yaz, tekrar_tara, tarama_kancalari, oturum)
     # ogrenme dongusu: model onerileri hakkindaki kararlar ornek bankasina ve kalibrasyona gider
     try:
         tarama_raporu = _json_oku(klasor / "rapor.json") if (klasor / "rapor.json").exists() else []
@@ -326,9 +534,64 @@ def _durum_sayilari(plan):
     return sayac
 
 
-def geri_al(site_klasoru, gunluk=None, tekrar_tara=False, tarama_kancalari=None):
+def _son_yazilanlar(plan):
+    """{dosya: [hash...]}: aracin yazdigi (dosya_guncel) ve yazmis olabilecegi (dosya_yaziliyor) icerikler.
+    dosya_guncel'deki ozgun hash (hic yazilmamis ya da ozgun haline dondurulmus dosya) geri alinacak bir
+    yazma degildir. Yazma kaydi hic yoksa None: kaydi olmayan dosya "arac yazmadi" sayilmasin."""
+    if plan is None or not isinstance(plan.get("dosya_guncel"), dict):
+        return None
+    ozgun = plan.get("dosya_hashleri") or {}
+    sonuc = {dosya: [h] for dosya, h in plan["dosya_guncel"].items() if h != ozgun.get(dosya)}
+    for dosya, hashler in (plan.get("dosya_yaziliyor") or {}).items():
+        sonuc[dosya] = sonuc.get(dosya, []) + list(hashler)
+    return sonuc
+
+
+def _plana_geri_almayi_isle(plan, sonuc, zaman):
+    """Geri alma sonucunu plana yazar; eklenen geri_alma asama kaydini dondurur."""
+    atlanan = {a["yol"]: a["neden"] for a in sonuc.get("atlanan") or []}
+    disarida = sonuc.get("disarida_degisen") or []
+    for d in plan["degisiklikler"]:
+        if d["durum"] == "uygulandi" and d["dosya"] in atlanan:
+            d["durum_nedeni"] = atlanan[d["dosya"]]
+        elif d["durum"] == "uygulandi":
+            d["geri_alinan_asama"] = d.pop("asama", None)
+            d["durum"] = "geri_alindi"
+            if d["dosya"] in disarida:
+                d["durum_nedeni"] = "geri alma sırasında bu alana dokunulmadı"
+            elif atlanan or disarida:
+                d["durum_nedeni"] = "geri alındı: alan yedekteki değerinde"
+            else:
+                d["durum_nedeni"] = "geri alındı: site yedekten uygulama öncesi haline döndü"
+    plan["geri_alindi"] = {"zaman": zaman, "eslesiyor": sonuc["eslesiyor"]}
+    if atlanan:
+        plan["geri_alindi"]["atlanan"] = sonuc["atlanan"]
+    if disarida:
+        plan["geri_alindi"]["disarida_degisen"] = disarida
+    plan.pop("yarim_asama", None)
+    # Yalnizca atlananlarin hash'leri kalir: yeniden denemede aracin degeri taninir, geri yazilmis alanda
+    # sonradan yapilan duzenleme ise denemeyi engellemez. Hic kayit yoksa (bilinmiyor) bos kayit olusturulmaz.
+    if "dosya_guncel" in plan or not atlanan:
+        plan["dosya_guncel"] = {y: h for y, h in (plan.get("dosya_guncel") or {}).items() if y in atlanan}
+    niyetler = {y: list(h) for y, h in (plan.pop("dosya_yaziliyor", None) or {}).items() if y in atlanan}
+    for yol, hashler in (sonuc.get("kalan_hashler") or {}).items():
+        niyetler[yol] = list(dict.fromkeys(niyetler.get(yol, []) + list(hashler)))
+    if niyetler:
+        plan["dosya_yaziliyor"] = niyetler
+    # hash'ler eslesiyorsa site baslangic taramasindaki haliyle aynidir: baslangic olcumu gecerli
+    kayit = {"ad": "geri_alma", "zaman": zaman, "yeni_uygulanan": 0, "geri_cekilen": 0, "dosyalar": {},
+             "tarama": "" if sonuc["eslesiyor"] and not disarida else None}
+    # yeniden denemede onceki (kismi) geri almanin kaydi yenilenir: ikisi ayni tarama klasorunu kullanir
+    plan["asamalar"] = [a for a in _asamalar(plan) if a["ad"] != "geri_alma"] + [kayit]
+    return kayit
+
+
+def geri_al(site_klasoru, gunluk=None, tekrar_tara=False, tarama_kancalari=None, oturum=None):
     """Son uygulamayi (otomatik ve onayli tum asamalari) yedekten geri alir ve dosya hash'leriyle dogrular.
-    Plandaki durumlar ve raporlar baslangic haline dondurulur; tekrar_tara ile site yeniden de olculur."""
+    Plandaki durumlar ve raporlar baslangic haline dondurulur; tekrar_tara ile site yeniden de olculur.
+
+    Adaptor bazi alanlari geri yazmadiysa ("atlanan") geri alma kismidir: bu alanlarin degisiklikleri
+    "uygulandi", hash'leri dosya_guncel'de kalir ve geri alma yeniden denenebilir."""
     yaz = gunluk or (lambda m: None)
     isaret = _son_uygulama_yolu(site_klasoru)
     if not isaret.exists():
@@ -336,33 +599,93 @@ def geri_al(site_klasoru, gunluk=None, tekrar_tara=False, tarama_kancalari=None)
     bilgi = _json_oku(isaret)
     if bilgi.get("durum") == "geri_alindi":
         raise YoneticiHatasi("Son uygulama zaten geri alındı (" + bilgi.get("geri_alma_zamani", "") + ").")
-    adaptor, _ = hedef_dogrula(bilgi["adaptor"]["kok"], bilgi["temel_url"], Path(site_klasoru).parent)
-    yaz("Son uygulama geri alınıyor: " + bilgi["sonuc"])
-    sonuc = adaptor.geri_al(bilgi["yedek"])
-    bilgi.update({"durum": "geri_alindi", "geri_alma_zamani": time.strftime("%Y-%m-%d %H:%M:%S"), "geri_alma": sonuc})
-    _json_yaz(isaret, bilgi)
     klasor = Path(bilgi["sonuc"])
+    plan_yolu = klasor / "degisiklikler.json"
+    plan, plan_hatasi = None, None
+    try:
+        if plan_yolu.exists():
+            plan = _json_oku(plan_yolu)
+            if not isinstance(plan, dict):
+                raise ValueError("Plan dosyası bozuk: " + str(plan_yolu))
+    except (OSError, ValueError) as e:               # geri alma yine yapilir, hata sonunda bildirilir
+        plan, plan_hatasi = None, e
+    adaptor, _ = adaptor_kur(bilgi["adaptor"], bilgi["temel_url"], Path(site_klasoru).parent,
+                             ((plan or {}).get("dosya_hashleri") or {}).keys(), oturum)
+    if bilgi["adaptor"].get("tur") == "wordpress":
+        adaptor.kopru_beklenen_revizyonlar = (plan or {}).get("kopru_revizyonlari", {})
+    yaz("Son uygulama geri alınıyor: " + bilgi["sonuc"])
+
+    def geri_yazildi(yol):
+        # dogrulanmis geri yazma hemen kaydedilir: geri alma kesilirse ya da sonraki deneme baslarsa alanda
+        # sonradan yapilan duzenleme yeniden denemeyi engellemesin. yarim_asama: kalan alanlar geri alinmadan
+        # plan yeniden uygulanamasin. Kayit hatasi diger alanlari durdurmaz; sondaki kayit hatayi bildirir
+        try:
+            if "onceki_isaret" in bilgi:                  # bu calisma yazmis: onceki isaret geri konmaz
+                del bilgi["onceki_isaret"]
+                _json_yaz(isaret, bilgi)
+        except OSError:
+            pass
+        try:
+            if plan is not None:
+                for ad in ("dosya_guncel", "dosya_yaziliyor"):
+                    (plan.get(ad) or {}).pop(yol, None)
+                plan["yarim_asama"] = "geri_alma"
+                _json_yaz(plan_yolu, plan)
+        except OSError:
+            pass
+
+    sonuc = adaptor.geri_al(bilgi["yedek"], _son_yazilanlar(plan), geri_yazildi=geri_yazildi)
+    for a in sonuc.get("atlanan") or []:
+        if plan is not None and a["yol"] in (plan.get("dosya_yaziliyor") or {}):
+            a["neden"] += (" (bu alana yazma yarıda kalmış ya da sonucu belirsiz; değer araçtan da başka bir "
+                           "düzenlemeden de kalmış olabilir, WordPress'te denetleyin)")
+    atlanan = {a["yol"]: a["neden"] for a in sonuc.get("atlanan") or []}
+    disarida = sonuc.get("disarida_degisen") or []
+    zaman = time.strftime("%Y-%m-%d %H:%M:%S")
+    # once plan, sonra isaret, ikisi de yeniden taramadan once: arada kesilirse isaret yeniden denemeye izin verir
+    if plan is not None:
+        kayit = _plana_geri_almayi_isle(plan, sonuc, zaman)
+        _json_yaz(plan_yolu, plan)
+    # yazmadan kesilen calismanin geri almasi hicbir sey degistirmediyse onceki calismanin isareti geri konur
+    # (ayni calismanin eski isareti konmaz: geri alma o calismanin tum asamalarini kapsadi)
+    if sonuc["geri_yazilan"] or sonuc["silinen"] or sonuc.get("kalan_hashler") or \
+            (not atlanan and not sonuc["eslesiyor"]):
+        bilgi.pop("onceki_isaret", None)
+    onceki_isaret = None if atlanan else _gomulu_isaret(bilgi)
+    if onceki_isaret is not None and _ayni_klasor(_isaret_coz(onceki_isaret).get("sonuc"), bilgi["sonuc"]):
+        onceki_isaret = None
+    if onceki_isaret is not None:
+        _atomik_yaz(isaret, onceki_isaret)
+    else:
+        if not atlanan:
+            bilgi.pop("onceki_isaret", None)
+        bilgi.update({"durum": "kismen_geri_alindi" if atlanan else "geri_alindi", "geri_alma_zamani": zaman,
+                      "geri_alma": sonuc})
+        _json_yaz(isaret, bilgi)
     with (klasor / "uygulama_gunlugu.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"zaman": bilgi["geri_alma_zamani"], "olay": "geri_alma", **sonuc}, ensure_ascii=False) + "\n")
-    yaz("Geri alma " + ("tamam: tüm dosyaların hash'i yedekle eşleşiyor" if sonuc["eslesiyor"] else "UYUMSUZ") +
-        f" ({sonuc['geri_yazilan']} dosya geri yazıldı, {len(sonuc['silinen'])} dosya silindi)")
-    if (klasor / "degisiklikler.json").exists():
-        plan = _json_oku(klasor / "degisiklikler.json")
-        for d in plan["degisiklikler"]:
-            if d["durum"] == "uygulandi":
-                d["geri_alinan_asama"] = d.pop("asama", None)
-                d["durum"], d["durum_nedeni"] = "geri_alindi", "geri alındı: site yedekten uygulama öncesi haline döndü"
-        plan["geri_alindi"] = {"zaman": bilgi["geri_alma_zamani"], "eslesiyor": sonuc["eslesiyor"]}
-        plan["dosya_guncel"] = {}
-        # hash'ler eslesiyorsa site baslangic taramasindaki haliyle aynidir: baslangic olcumu gecerli
-        kayit = {"ad": "geri_alma", "zaman": bilgi["geri_alma_zamani"], "yeni_uygulanan": 0, "geri_cekilen": 0,
-                 "dosyalar": {}, "tarama": "" if sonuc["eslesiyor"] else None}
+        f.write(json.dumps({"zaman": zaman, "olay": "geri_alma", **sonuc}, ensure_ascii=False) + "\n")
+    if atlanan:
+        yaz(f"Geri alma kısmen yapıldı: {len(atlanan)} alan geri alınamadı "
+            f"({sonuc['geri_yazilan']} alan geri yazıldı). Geri alma yeniden denenebilir.")
+        for yol, neden in atlanan.items():
+            yaz(f"Geri alınamadı: {yol} — {neden}")
+    elif disarida:
+        yaz(f"Geri alma tamam ({sonuc['geri_yazilan']} alan geri yazıldı)")
+    else:
+        yaz("Geri alma " + ("tamam: tüm dosyaların hash'i yedekle eşleşiyor" if sonuc["eslesiyor"] else "UYUMSUZ") +
+            f" ({sonuc['geri_yazilan']} dosya geri yazıldı, {len(sonuc['silinen'])} dosya silindi)")
+    if onceki_isaret is not None:
+        yaz("Geri yazılacak bir değişiklik yoktu; önceki uygulamanın kaydı yerine kondu.")
+    if disarida:
+        yaz("Bu geri almada dokunulmayan, yedekten farklı ya da okunamayan alanlar: " + ", ".join(disarida))
+    if plan_hatasi is not None:
+        raise plan_hatasi
+    if plan is not None:
         if tekrar_tara and plan.get("tarama"):
             yaz("Geri alma sonrası site yeniden taranıyor")
             _tekrar_tara(plan, TARAMA_KLASORU["geri_alma"], Path(site_klasoru).parent, yaz, tarama_kancalari)
             kayit["tarama"] = TARAMA_KLASORU["geri_alma"]
-        plan.setdefault("asamalar", []).append(kayit)
-        _json_yaz(klasor / "degisiklikler.json", plan)
+            _json_yaz(plan_yolu, plan)
         kararlar = _json_oku(klasor / "onaylar.json") if (klasor / "onaylar.json").exists() else {}
         _uygulama_ozeti_yaz(klasor, plan, kararlar)
         rapor_uret(klasor, plan)
@@ -386,7 +709,7 @@ COZUM_ORANI_TANIMI = (
     "'Elle düzeltilir' bulgular orana girmez, ayrı sayılır.")
 
 
-def _tarama_bulgulari(klasor):
+def _tarama_bulgulari(klasor, wordpress=False):
     """Bir taramanin (sorun, sayfa) bulgulari ve taranan sayfalar; tarama yoksa None."""
     klasor = Path(klasor)
     if not (klasor / "rapor.json").exists():
@@ -395,7 +718,10 @@ def _tarama_bulgulari(klasor):
     kume = {(s["sorun"], k.get("ad")) for k in kayitlar for s in k.get("sorunlar") or []}
     if (klasor / "site_geneli.json").exists():
         kume |= {(g["sorun"], a) for g in _json_oku(klasor / "site_geneli.json") for a in g.get("sayfalar") or []}
-    return {"kume": kume, "sayfalar": {k.get("ad") for k in kayitlar}, "kayitlar": kayitlar}
+    sayfalar = {k.get("ad") for k in kayitlar if not wordpress or
+                (not (k.get("hata") or k.get("atlandi") or k.get("hata_sayfasi"))
+                 and (k.get("durum_kodu") or 0) < 400)}
+    return {"kume": kume, "sayfalar": sayfalar, "kayitlar": kayitlar}
 
 
 def bulgu_durumlari(klasor, plan):
@@ -403,7 +729,7 @@ def bulgu_durumlari(klasor, plan):
 
     "Çözüldü" yalnizca yeniden tarama sonucuna dayanir: bulgu bir uygulama asamasindan sonraki taramada
     artik tespit edilmiyorsa o asamada cozulmus sayilir. Sayfa o taramada hic yoksa bulgu dogrulanamaz;
-    yalnizca dogrudan uygulanmis bir duzeltmesi varsa cozulmus sayilir. Uygulandigi halde hala tespit
+    yerel hedefte dogrudan uygulanmis bir duzeltmesi varsa cozulmus sayilabilir. Uygulandigi halde hala tespit
     edilen bulgu "Başarısız" (duzeltme etkisiz) olur. Geri alindiysa durumlar baslangic haline doner."""
     klasor = Path(klasor)
     once = _tarama_bulgulari(klasor)
@@ -412,10 +738,12 @@ def bulgu_durumlari(klasor, plan):
                 "sayfalar": {}, "tanim": COZUM_ORANI_TANIMI, "geri_alindi": bool(plan.get("geri_alindi"))}
     b0 = once["kume"]
     geri = bool(plan.get("geri_alindi"))
+    wordpress = ((plan.get("hedef") or {}).get("adaptor") or {}).get("tur") == "wordpress"
+    geri_alinamayan = {a["yol"]: a["neden"] for a in (plan.get("geri_alindi") or {}).get("atlanan") or []}
     olcumler = [("baslangic", "", once)]
     for a in _asamalar(plan):
         t = a.get("tarama")
-        olcumler.append((a["ad"], t, _tarama_bulgulari(klasor / t) if t is not None else None))
+        olcumler.append((a["ad"], t, _tarama_bulgulari(klasor / t, wordpress) if t is not None else None))
     tam, kod_ile = {}, {}
     for d in plan["degisiklikler"]:
         tam.setdefault((d["bulgu"], d["url"]), []).append(d)
@@ -453,6 +781,7 @@ def bulgu_durumlari(klasor, plan):
         return c
 
     bulgular, varlik = [], {}
+    kopru_dogrulama = {d["id"]: d["dogrulandi"] for d in plan.get("kopru_dogrulama", [])}
     for f in sorted(b0):
         ilgili, dogrudan = ilgili_degisiklikler(f)
         uygulanan = [d for d in ilgili if d["durum"] == "uygulandi"]
@@ -460,19 +789,35 @@ def bulgu_durumlari(klasor, plan):
         uygulanmisti = uygulanan or [d for d in ilgili if d.get("geri_alinan_asama")]
         # her olcumde bulgu: True hala var, False yok (cozulmus), None dogrulanamadi (sayfa taranmadi)
         v = []
-        for _, _, o in olcumler:
+        for ad, _, o in olcumler:
+            ilgili_kopru = [d for d in uygulanmisti if d.get("asama", d.get("geri_alinan_asama")) == ad
+                            and "/kopru/" in d["dosya"]]
             if o is None:
                 v.append(None)
             elif f in o["kume"]:
                 v.append(True)
-            elif f[1] in o["sayfalar"] or (dogrudan and uygulanmisti) or \
-                    (site_geneli_mi(f[0]) and f[0] not in {k for k, _ in o["kume"]}):
+            elif ilgili_kopru:
+                kanit = [kopru_dogrulama.get(d["id"]) for d in ilgili_kopru]
+                v.append(None if None in kanit else not all(kanit))
+            elif f[1] in o["sayfalar"] or (not wordpress and dogrudan and uygulanmisti) or \
+                    (site_geneli_mi(f[0]) and (not wordpress or o["sayfalar"])
+                     and f[0] not in {k for k, _ in o["kume"]}):
                 v.append(False)
             else:
                 v.append(None)
         varlik[f] = v
         cozuldu = None if geri else cozum_asamasi(v, len(olcumler) - 1)
-        if geri:
+        if geri and uygulanan:
+            # kismi geri alma: bu duzeltmenin alani geri yazilamadi; eski olcumler artik gecerli sayilmaz
+            durum = "dogrulanmadi"
+            neden = "düzeltme geri alınamadı: " + "; ".join(
+                d["id"] + ": " + (d.get("durum_nedeni") or "neden bilinmiyor") for d in uygulanan)
+        elif geri and any(d["dosya"] in geri_alinamayan for d in ilgili if d["durum"] not in ("reddedildi", "gecersiz")):
+            # yazma kesilmis ya da belirsiz kalmis, geri alma da alani taniyamamis
+            durum = "basarisiz"
+            neden = "alan geri alınamadı: " + "; ".join(sorted(
+                {geri_alinamayan[d["dosya"]] for d in ilgili if d["dosya"] in geri_alinamayan}))
+        elif geri:
             # site uygulama oncesi haline dondu: durumlar baslangictaki gibi (oneri bekliyor / gecersiz / elle)
             gecerli = [d for d in ilgili if d["durum"] != "gecersiz"]
             if gecerli:
@@ -497,9 +842,12 @@ def bulgu_durumlari(klasor, plan):
                          " uygulandı ama yeniden kontrolde hâlâ tespit ediliyor")
             else:
                 durum = "dogrulanmadi"
-                neden = ("düzeltme uygulandı; sayfa yeniden taramada yer almadığı için doğrulanamadı"
-                         if any(o is not None for (ad, _, o) in olcumler[sira:] if ad in duzeltme.ASAMALAR)
-                         else "düzeltme uygulandı; ardından yeniden tarama yapılmadı")
+                yeniden_olculdu = any(o is not None for ad, _, o in olcumler[sira:] if ad in duzeltme.ASAMALAR)
+                if yeniden_olculdu:
+                    neden = ("düzeltme uygulandı; WordPress sayfası yeniden taramada doğrulanamadı" if wordpress else
+                             "düzeltme uygulandı; sayfa yeniden taramada yer almadığı için doğrulanamadı")
+                else:
+                    neden = "düzeltme uygulandı; ardından yeniden tarama yapılmadı"
         else:
             bekleyen = [d for d in ilgili if d["durum"] in ("oneriliyor", "onay_bekliyor", "geri_alindi")]
             reddedilen = [d for d in ilgili if d["durum"] == "reddedildi"]
@@ -780,6 +1128,10 @@ def yonetici_raporu(klasor, plan=None, durumlar=None):
              "sayaclar": durumlar["ozet"], "sayfa_sayaclari": durumlar["sayfalar"],
              "site_ayarlari": durumlar["site_ayarlari"],
              "cozum_orani_tanimi": durumlar["tanim"], "geri_alindi": plan.get("geri_alindi")}
+    if plan.get("notlar"):
+        rapor["notlar"] = plan["notlar"]
+    if plan.get("kopru_dogrulama"):
+        rapor["kopru_dogrulama"] = plan["kopru_dogrulama"]
     _json_yaz(klasor / "yonetici_raporu.json", rapor)
     (klasor / "yonetici_raporu.html").write_text(_ortam.get_template("yonetici_rapor.html").render(
         r=rapor, KATEGORI_ADI=kat.KATEGORI_ADI, PUAN_ANAHTARLARI=PUAN_ANAHTARLARI, ASAMA_ADI=ASAMA_ADI,

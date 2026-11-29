@@ -35,9 +35,18 @@ pre { white-space:pre-wrap; margin:4px 0; }
 <body>
 <main>
 <h1>Yönetici modu raporu</h1>
-<p class="soluk">{{ r.hedef.temel_url }} · site kökü {{ r.hedef.adaptor.kok }} · {{ r.zaman }}{% if r.model %} · model {{ r.model }}{% endif %}</p>
+<p class="soluk">{{ r.hedef.temel_url }} · {% if r.hedef.adaptor.tur == "wordpress" %}WordPress{% else %}site kökü {{ r.hedef.adaptor.kok }}{% endif %} · {{ r.zaman }}{% if r.model %} · model {{ r.model }}{% endif %}</p>
+{% for not_metni in r.notlar or [] %}<p class="soluk">{{ not_metni }}</p>{% endfor %}
 
-{% if r.geri_alindi %}<p class="kotu"><b>Uygulama geri alındı ({{ r.geri_alindi.zaman }}).</b> Site yedekten uygulama öncesi haline döndü{% if r.geri_alindi.eslesiyor %} (tüm dosyaların hash'i eşleşiyor){% endif %}; durumlar başlangıç haline döndü.</p>{% endif %}
+{% if r.geri_alindi and r.geri_alindi.atlanan %}<div class="kotu"><p><b>Uygulama kısmen geri alındı ({{ r.geri_alindi.zaman }}).</b> Aşağıdaki {{ r.geri_alindi.atlanan|length }} alan geri alınamadı; geri alma yeniden denenebilir.</p>
+<ul>{% for a in r.geri_alindi.atlanan %}<li><code>{{ a.yol }}</code>: {{ a.neden }}</li>{% endfor %}</ul></div>
+{% elif r.geri_alindi and r.geri_alindi.disarida_degisen %}<p class="kotu"><b>Uygulama geri alındı ({{ r.geri_alindi.zaman }}).</b></p>
+{% elif r.geri_alindi %}<p class="kotu"><b>Uygulama geri alındı ({{ r.geri_alindi.zaman }}).</b> Site yedekten uygulama öncesi haline döndü{% if r.geri_alindi.eslesiyor %} (tüm dosyaların hash'i eşleşiyor){% endif %}; durumlar başlangıç haline döndü.</p>{% endif %}
+{% if r.geri_alindi and r.geri_alindi.disarida_degisen %}<p class="soluk">Bu geri almada dokunulmayan, yedekten farklı ya da okunamayan alanlar: {{ r.geri_alindi.disarida_degisen|join(", ") }}</p>{% endif %}
+{% if r.kopru_dogrulama %}
+<h2>WordPress köprü doğrulaması</h2>
+<ul>{% for x in r.kopru_dogrulama %}<li><code>{{ x.id }}</code> · {{ x.alan }}. {{ x.neden }}</li>{% endfor %}</ul>
+{% endif %}
 <h2>Aşamalara göre metrikler</h2>
 <p class="soluk">Başlangıç → otomatik düzeltmeler (güven eşiğini geçenler, onay beklemeden) → onaylı düzeltmeler. Her aşamadan sonra site yeniden taranır.</p>
 {% with asamalar=r.asamalar, tanim=r.cozum_orani_tanimi %}{% include "_asama_tablosu.html" %}{% endwith %}

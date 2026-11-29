@@ -1773,27 +1773,46 @@ def kararlari_coz(plan, kararlar, asama="onayli"):
 
 def _ozgun_icerik(plan, adaptor, dosya, yedek_klasoru):
     """Dosyanin plan anindaki icerigi ve simdiki icerigi: (ozgun, simdiki) bayt; hata nedeni ya da ''.
-    Onceki bir asamada yazilan dosyanin ozgun hali yedekten okunur (konumlar ozgun metne goredir)."""
+    Onceki bir asamada yazilan dosyanin ozgun hali yedekten okunur (konumlar ozgun metne goredir).
+    Ilk yazmada da yedegin planla eslesmesi gerekir: yedege plandan sonraki bir duzenleme girdiyse geri
+    alma, aracin hic yazmadigi o degeri siteye koyardi."""
     simdiki = adaptor.oku(dosya)
-    guncel = plan.get("dosya_guncel") or {}
-    if dosya not in guncel:
-        if ozet_hash(simdiki) != plan["dosya_hashleri"].get(dosya):
-            return None, simdiki, "dosya plandan sonra değişmiş; öneriler eski içeriğe göre"
-        return simdiki, simdiki, ""
-    if ozet_hash(simdiki) != guncel[dosya]:
-        return None, simdiki, "dosya önceki uygulamadan sonra elle değişmiş; öneriler eski içeriğe göre"
-    ozgun = (Path(yedek_klasoru) / "dosyalar" / dosya).read_bytes()
-    if ozet_hash(ozgun) != plan["dosya_hashleri"].get(dosya):
+    guncel, plan_hash = plan.get("dosya_guncel") or {}, plan["dosya_hashleri"].get(dosya)
+    if ozet_hash(simdiki) != guncel.get(dosya, plan_hash):
+        return None, simdiki, ("dosya önceki uygulamadan sonra elle değişmiş" if dosya in guncel else
+                               "dosya plandan sonra değişmiş") + "; öneriler eski içeriğe göre"
+    yedek = Path(yedek_klasoru) / "dosyalar" / dosya
+    if not yedek.is_file():
+        return None, simdiki, "dosya yedekte yok; yedeği olmayan dosyaya yazılmaz"
+    ozgun = yedek.read_bytes()
+    if ozet_hash(ozgun) != plan_hash:
         return None, simdiki, "yedekteki özgün dosya planla eşleşmiyor"
     return ozgun, simdiki, ""
 
 
-def uygula(plan, kararlar, adaptor, yedek_klasoru, gunluk_yolu, asama="onayli"):
+def _niyet_yaz(plan, dosya, hashler):
+    """plan["dosya_yaziliyor"][dosya]: sonucu kesinlesmemis yazmalardan sitede kalmis olabilecek hash'ler.
+    Liste bosalinca kayit, kayit kalmayinca anahtar silinir (geri alma icin "yok" = "belirsizlik yok")."""
+    niyetler = plan.setdefault("dosya_yaziliyor", {})
+    niyetler[dosya] = list(dict.fromkeys(hashler))
+    if not hashler:
+        del niyetler[dosya]
+    if not niyetler:
+        del plan["dosya_yaziliyor"]
+
+
+def uygula(plan, kararlar, adaptor, yedek_klasoru, gunluk_yolu, asama="onayli", ara_kayit=None):
     """Bu asamada onaylanan degisiklikleri uygular; ozet dondurur.
 
     Ilk yazmadan once sitenin tam yedegi alinir; sonraki asamalar ayni yedegi kullanir, boylece geri alma
     tum asamalari kapsar. Her dosya ozgun icerikten yeniden kurulur: onceki asamalarda uygulananlar
-    (geri cekilenler haric) ve bu asamada onaylananlar birlikte, her biri belge gecerliligi denetlenerek."""
+    (geri cekilenler haric) ve bu asamada onaylananlar birlikte, her biri belge gecerliligi denetlenerek.
+
+    Surec her an sonlandirilabilir: her yazmadan once yazilacak hash plan["dosya_yaziliyor"]a eklenir ve
+    sonuc kesinlesince silinir. ara_kayit(yazilacak) verilirse plani diske kaydetmek icin cagrilir: her
+    yazmadan hemen once True, her dosyanin sonucu plana islendikten sonra False ile. Verdigi hata yazmayi
+    durdurur."""
+    ara_kayit = ara_kayit or (lambda yazilacak: None)
     hedef = plan["hedef"]["adaptor"]
     if adaptor.tanim() != hedef:
         raise YolGuvenligiHatasi("Plan başka bir hedef için üretilmiş: " + json.dumps(hedef, ensure_ascii=False))
@@ -1819,7 +1838,10 @@ def uygula(plan, kararlar, adaptor, yedek_klasoru, gunluk_yolu, asama="onayli"):
         return bos
     yedek = Path(yedek_klasoru)
     if (yedek / "manifest.json").exists():         # onceki asamanin yedegi: sitenin uygulama oncesi hali
-        manifest = json.loads((yedek / "manifest.json").read_text(encoding="utf-8"))["dosyalar"]
+        bilgi = json.loads((yedek / "manifest.json").read_text(encoding="utf-8"))
+        if bilgi.get("adaptor") != hedef:
+            raise YolGuvenligiHatasi("Yedek başka bir hedef için oluşturulmuş.")
+        manifest = bilgi["dosyalar"]
     else:
         manifest = adaptor.yedekle(yedek)          # yazmadan once tam yedek
     guncel = plan.setdefault("dosya_guncel", {})
@@ -1833,6 +1855,8 @@ def uygula(plan, kararlar, adaptor, yedek_klasoru, gunluk_yolu, asama="onayli"):
                           and d not in cekilecek and d not in yeniler)
         try:
             ozgun_b, ham, hata = _ozgun_icerik(plan, adaptor, dosya, yedek)
+            if not hata and manifest.get(dosya) != plan["dosya_hashleri"].get(dosya):
+                hata = "yedek kaydı (manifest) planla eşleşmiyor"     # geri alma bu dosyayi geri yazamazdi
         except (OSError, YolGuvenligiHatasi) as e:
             ozgun_b, ham, hata = None, b"", "dosya okunamadı: " + str(e)
         if hata:
@@ -1843,6 +1867,7 @@ def uygula(plan, kararlar, adaptor, yedek_klasoru, gunluk_yolu, asama="onayli"):
                     kaydet(d, "basarisiz", hata)
             for d in cekilecek:
                 d["durum_nedeni"] = "geri çekilemedi: " + hata
+            ara_kayit(False)
             continue
         ozgun = metin = ozgun_b.decode("utf-8")
         dolu = []                                     # uygulanmis parcalar: (bas, son, uzunluk farki), ozgun konumlarla
@@ -1871,29 +1896,44 @@ def uygula(plan, kararlar, adaptor, yedek_klasoru, gunluk_yolu, asama="onayli"):
         uygulananlar = [d for d in yeniler if d.pop("_uygulanacak", False)]
         for d in kalanlar:
             d.pop("_uygulanacak", None)
-        yeni = metin.encode("utf-8")
+        yeni = gercek = metin.encode("utf-8")
         if yeni != ham:
+            onceki_niyet = (plan.get("dosya_yaziliyor") or {}).get(dosya) or []
+            niyet = [*onceki_niyet, ozet_hash(yeni)]
+            _niyet_yaz(plan, dosya, niyet)
+            ara_kayit(True)
             try:
-                adaptor.yaz(dosya, yeni)
+                yazilan = adaptor.yaz(dosya, yeni)
             except (OSError, YolGuvenligiHatasi) as e:
+                if not getattr(e, "belirsiz", False):
+                    _niyet_yaz(plan, dosya, onceki_niyet)      # bu yazmanin sitede kalmadigi kesin
+                else:
+                    _niyet_yaz(plan, dosya, [*niyet, *sorted(map(ozet_hash, getattr(e, "kalan_degerler", ())))])
                 for d in uygulananlar:
                     kaydet(d, "basarisiz", "dosyaya yazılamadı: " + str(e))
+                ara_kayit(False)
                 continue
-            dosyalar[dosya] = {"once": ozet_hash(ham), "sonra": ozet_hash(yeni),
+            # adaptor gercekte kaydedilen baytlari dondurduyse sonraki asama ve geri alma onlari esas alir
+            gercek = yazilan if isinstance(yazilan, bytes) else yeni
+            dosyalar[dosya] = {"once": ozet_hash(ham), "sonra": ozet_hash(gercek),
                                "diff": "".join(difflib.unified_diff(ham.decode("utf-8").splitlines(keepends=True),
-                                                                    metin.splitlines(keepends=True),
+                                                                    gercek.decode("utf-8").splitlines(keepends=True),
                                                                     fromfile="a/" + dosya, tofile="b/" + dosya, n=2))}
-        guncel[dosya] = ozet_hash(yeni)
+            _niyet_yaz(plan, dosya, onceki_niyet)      # onceki belirsiz yazmalar hala islenebilir
+        guncel[dosya] = ozet_hash(gercek)
         for d in uygulananlar:
             d["asama"] = asama
-            kaydet(d, "uygulandi", "", once=ozet_hash(ham), sonra=ozet_hash(yeni))
+            if "/kopru/" in dosya:
+                d["kopru_kayitli_deger"] = gercek.decode("utf-8")
+            kaydet(d, "uygulandi", "", once=ozet_hash(ham), sonra=ozet_hash(gercek))
         for d in cekilecek:
             d["geri_cekildi"] = asama
             d.pop("asama", None)
             kaydet(d, "reddedildi", "otomatik uygulanmıştı; kullanıcı reddetti, değişiklik geri çekildi",
-                   once=ozet_hash(ham), sonra=ozet_hash(yeni))
+                   once=ozet_hash(ham), sonra=ozet_hash(gercek))
         yeni_uygulanan += len(uygulananlar)
         cekilen += len(cekilecek)
+        ara_kayit(False)
     return {"yedek": str(yedek), "yedek_dosya_sayisi": len(manifest),
             "uygulanan": sum(1 for d in plan["degisiklikler"] if d["durum"] == "uygulandi"),
             "yeni_uygulanan": yeni_uygulanan, "geri_cekilen": cekilen, "dosyalar": dosyalar}

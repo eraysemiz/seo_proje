@@ -10,11 +10,14 @@ sembolik baglantilar ve Windows baglanti noktalari (junction) uzerinden kok disi
 (YolGuvenligiHatasi). Yedek klasoru kokun icinde olamaz (yedek sitenin parcasi gibi sunulmasin).
 Standart modda (Mod 2) bu modul hic kullanilmaz.
 """
+import errno
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import time
+import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path, PurePosixPath
 
@@ -27,6 +30,89 @@ def ozet_hash(veri):
     return hashlib.sha256(veri).hexdigest()
 
 
+def yerine_koy(kaynak, hedef):
+    """os.replace; Windows'ta baska surec (masaustu, virus tarayici) dosyayi o an aciksa yeniden dener."""
+    for kalan in range(19, -1, -1):
+        try:
+            os.replace(kaynak, hedef)
+            return
+        except PermissionError:
+            if not kalan:
+                raise
+            time.sleep(0.05)
+
+
+def _eski_yedegi_ayir(hedef):
+    try:
+        if (hedef / "manifest.json").exists():
+            raise FileExistsError(hedef)
+        try:
+            hedef.rmdir()
+            return
+        except OSError as e:
+            if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise
+        kimlik = hedef.stat().st_ino
+        if (hedef / "manifest.json").exists():
+            raise FileExistsError(hedef)
+        # Ayni yari yedegi tasiyanlar ayni dolu hedefe carpar; yeni yedek yerinden oynatilmaz.
+        yerine_koy(hedef, hedef.with_name(f"{hedef.name}_yarim_{kimlik:x}"))
+    except FileNotFoundError:
+        pass
+
+
+def yedek_yaz(hedef, veriler, tanim):
+    """(yol, bayt) ciftlerini hedef/dosyalar/<yol> + manifest.json olarak yazar; {yol: sha256} dondurur.
+
+    Yedek yandaki gecici klasorde kurulur, her dosyasi geri okunup denetlenir ve tamamlaninca adi degistirilir:
+    hedef varsa yedek tamdir. Surec oldurulurse gecici klasor kalir; adi her seferinde farkli oldugundan
+    sonraki denemeyi engellemez. Manifesti olan klasore dokunulmaz (FileExistsError); manifestsiz hedef
+    (yarida kalmis eski bir yedek) bos degilse silinmeden kenara alinir."""
+    hedef = Path(hedef)
+    try:
+        _eski_yedegi_ayir(hedef)
+    except OSError:
+        if (hedef / "manifest.json").exists():
+            raise FileExistsError("Yedek klasörü zaten var: " + str(hedef)) from None
+        raise
+    hedef.parent.mkdir(parents=True, exist_ok=True)       # dongu disinda: ust yol dosyaysa hata verir, donmez
+    while True:
+        # "yedek" kadar kisa ad: gecici klasorde Windows yol siniri (260) yedegin kendisinden once asilmasin
+        ek = uuid.uuid4().hex[:4]
+        gecici = hedef.with_name("~" + ek)
+        try:
+            gecici.mkdir()
+            break
+        except FileExistsError:                           # onceki bir kesintiden kalmis: dokunulmaz
+            continue
+    try:
+        dosyalar, manifest = gecici / "dosyalar", {}
+        dosyalar.mkdir()
+        for yol, veri in veriler:
+            (dosyalar / yol).parent.mkdir(parents=True, exist_ok=True)
+            (dosyalar / yol).write_bytes(veri)
+            manifest[yol] = ozet_hash(veri)
+        # hepsi yazildiktan sonra: yalnizca harf buyuklugu farkli yollar ayni dosyaya dusebilir, Windows
+        # aygit adlarinda (con, nul) dosya hic olusmaz
+        for yol, beklenen in manifest.items():
+            if not (dosyalar / yol).is_file() or ozet_hash((dosyalar / yol).read_bytes()) != beklenen:
+                raise OSError("Yedek doğrulanamadı, siteye yazılmadı: " + yol)
+        (gecici / "manifest.json").write_text(json.dumps({
+            "adaptor": tanim, "zaman": time.strftime("%Y-%m-%d %H:%M:%S"), "dosyalar": manifest},
+            ensure_ascii=False, indent=1), encoding="utf-8")
+        try:
+            yerine_koy(gecici, hedef)
+        except OSError:
+            if (hedef / "manifest.json").exists():
+                raise FileExistsError("Yedek klasörü zaten var: " + str(hedef)) from None
+            raise
+    except BaseException:
+        if not (gecici / "manifest.json").exists():       # manifesti olan klasor hicbir zaman silinmez
+            shutil.rmtree(gecici, ignore_errors=True)    # yalnizca bu cagrinin olusturdugu klasor
+        raise
+    return manifest
+
+
 class SiteAdaptoru(ABC):
     """Siteye erisim arayuzu. Yollar her zaman koke gore, '/' ayracli goreli yollardir."""
     tur = "soyut"
@@ -35,7 +121,8 @@ class SiteAdaptoru(ABC):
     def oku(self, yol) -> bytes: ...
 
     @abstractmethod
-    def yaz(self, yol, veri: bytes) -> None: ...
+    def yaz(self, yol, veri: bytes):
+        """Yazar. Hedef icerigi degistirerek kaydedebiliyorsa gercekte kaydedilen baytlari, yoksa None dondurur."""
 
     @abstractmethod
     def var_mi(self, yol) -> bool: ...
@@ -48,8 +135,14 @@ class SiteAdaptoru(ABC):
         """Sitenin tam yedegini alir; {yol: sha256} manifestini dondurur."""
 
     @abstractmethod
-    def geri_al(self, yedek_klasor) -> dict:
-        """Siteyi yedekteki haline dondurur; dogrulama ozetini dondurur."""
+    def geri_al(self, yedek_klasor, son_yazilan=None, geri_yazildi=None) -> dict:
+        """Siteyi yedekteki haline dondurur; dogrulama ozetini dondurur. son_yazilan: {yol: sha256 ya da
+        [sha256...]}, aracin yazmis olabilecegi icerikler (sozlukte olmayan yola arac hic yazmamistir; None:
+        bilinmiyor); sonraki duzenlemeleri ezmemesi gereken adaptorler kullanir. Ozetin istege bagli alanlari:
+        "atlanan" ({"yol", "neden"}; geri yazilmayanlar), "disarida_degisen" (bu geri almada dokunulmayan, yedekten
+        farkli ya da okunamayan yollar), "kalan_hashler" ({yol: [sha256...]}; geri almadan sonra sitede kalmis
+        olabilecek, aracin yazdigi kanitlanan icerikler).
+        geri_yazildi(yol): son_yazilan'i kullanan adaptor her dogrulanmis geri yazmadan hemen sonra cagirir."""
 
     def hashler(self) -> dict:
         return {y: ozet_hash(self.oku(y)) for y in self.listele()}
@@ -138,21 +231,11 @@ class YerelDosyaAdaptoru(SiteAdaptoru):
         return klasor
 
     def yedekle(self, hedef_klasor):
-        hedef = self._kok_disi(hedef_klasor)
-        dosyalar = hedef / "dosyalar"
-        dosyalar.mkdir(parents=True, exist_ok=False)
-        manifest = {}
-        for yol in self.listele():
-            veri = self.oku(yol)
-            (dosyalar / yol).parent.mkdir(parents=True, exist_ok=True)
-            (dosyalar / yol).write_bytes(veri)
-            manifest[yol] = ozet_hash(veri)
-        (hedef / "manifest.json").write_text(json.dumps({
-            "adaptor": self.tanim(), "zaman": time.strftime("%Y-%m-%d %H:%M:%S"), "dosyalar": manifest},
-            ensure_ascii=False, indent=1), encoding="utf-8")
-        return manifest
+        return yedek_yaz(self._kok_disi(hedef_klasor), ((yol, self.oku(yol)) for yol in self.listele()),
+                         self.tanim())
 
-    def geri_al(self, yedek_klasor):
+    def geri_al(self, yedek_klasor, son_yazilan=None, geri_yazildi=None):
+        # son_yazilan ve geri_yazildi yerelde kullanilmaz: tum kok geri yuklenir
         yedek = self._kok_disi(yedek_klasor)
         bilgi = json.loads((yedek / "manifest.json").read_text(encoding="utf-8"))
         if Path(bilgi["adaptor"]["kok"]).resolve() != self.kok:
@@ -182,12 +265,16 @@ def _baglanti_noktasi_mi(p):
         return False
 
 
-# FTP/SFTP/CMS adaptorleri ayni arayuzle eklenebilir; simdilik yalnizca yerel dosya sistemi vardir.
+# FTP/SFTP adaptorleri ayni arayuzle eklenebilir. "wordpress" dongusel ice aktarmayi onlemek icin
+# adaptor_olustur icinde tembel kaydedilir (seo_app.wordpress bu modulu ice aktarir).
 ADAPTORLER = {"yerel": YerelDosyaAdaptoru}
 
 
 def adaptor_olustur(tur, **ayar):
+    if tur == "wordpress":
+        from .wordpress import WordPressAdaptoru
+        ADAPTORLER.setdefault("wordpress", WordPressAdaptoru)
     if tur not in ADAPTORLER:
         raise NotImplementedError("Bu erişim türü henüz desteklenmiyor: " + str(tur) +
-                                  " (desteklenen: " + ", ".join(ADAPTORLER) + ")")
+                                  " (desteklenen: " + ", ".join(sorted(set(ADAPTORLER) | {"wordpress"})) + ")")
     return ADAPTORLER[tur](**ayar)

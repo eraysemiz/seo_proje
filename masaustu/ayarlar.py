@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 UYGULAMA_ADI = "SEO Denetim Aracı"
 VARSAYILAN = {
@@ -16,6 +17,9 @@ VARSAYILAN = {
     "lm_url": "http://127.0.0.1:1234/v1",
     "sohbet_modeli": "qwen/qwen3.5-9b",
     "gomme_modeli": "text-embedding-qwen3-embedding-0.6b",
+    "hedef_turu": "yerel",
+    "wp_site": "",
+    "wp_kullanici": "",
     "site_url": "http://127.0.0.1:8080/",
     "site_koku": "test_sitesi/site",
     "test_portu": 8080,
@@ -54,6 +58,17 @@ def baslangic_klasorleri():
     return [ilk, Path.cwd()]
 
 
+def wp_adresi_gecerli_mi(site):
+    if not isinstance(site, str) or any(k in site for k in "@?#") or any(k.isspace() for k in site):
+        return False
+    try:
+        adres = urlsplit(site)
+        _ = adres.port
+    except ValueError:
+        return False
+    return adres.scheme in ("http", "https") and bool(adres.hostname)
+
+
 def yukle(dosya=None):
     dosya = Path(dosya or ayar_dosyasi())
     ayar = dict(VARSAYILAN)
@@ -62,6 +77,8 @@ def yukle(dosya=None):
         ayar.update({k: v for k, v in kayitli.items() if k in VARSAYILAN})
     except (OSError, ValueError):
         pass
+    if not wp_adresi_gecerli_mi(ayar["wp_site"]):
+        ayar["wp_site"] = ""
     if not proje_koku_mu(ayar["proje_koku"]):
         bulunan = proje_kokunu_bul(baslangic_klasorleri())
         ayar["proje_koku"] = str(bulunan) if bulunan else ""
@@ -82,6 +99,11 @@ def dogrula(ayar):
     if not proje_koku_mu(ayar.get("proje_koku")):
         hatalar.append("Proje klasörü bulunamadı ya da geçersiz (içinde yonet.py ve seo_app/ olmalı): "
                        + (str(ayar.get("proje_koku")) or "(boş)"))
+    if ayar.get("hedef_turu", "yerel") not in ("yerel", "wordpress"):
+        hatalar.append("Varsayılan hedef yerel klasör ya da WordPress sitesi olmalı.")
+    wp_site = ayar.get("wp_site", "")
+    if wp_site != "" and not wp_adresi_gecerli_mi(wp_site):
+        hatalar.append("WordPress site adresi kimlik bilgisi, sorgu veya parça içermeyen tam bir http(s) adresi olmalı.")
     if not str(ayar.get("lm_url", "")).startswith(("http://", "https://")):
         hatalar.append("LM Studio adresi http:// ya da https:// ile başlamalı.")
     for alan, ad in (("test_portu", "Test sitesi portu"), ("web_portu", "Web arayüzü portu")):

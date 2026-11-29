@@ -63,7 +63,7 @@ except (ImportError, AttributeError):
 _onbellek = {}
 
 
-def _al(adres, zaman_asimi, stream=False, yonlendir=True, olcum=None):
+def _al(adres, zaman_asimi, stream=False, yonlendir=True, olcum=None, **istek):
     """Tek bir GET istegi. Sertifika dogrulamasi basarisiz olursa denetimin tamamen
     durmamasi icin dogrulamasiz yeniden dener; (yanit, ssl_hatasi) dondurur.
     ssl_hatasi dolu donerse sayfa indirilmistir ama sertifika zinciri guvenilmezdir.
@@ -73,12 +73,12 @@ def _al(adres, zaman_asimi, stream=False, yonlendir=True, olcum=None):
         if olcum is not None:
             olcum["basla"] = time.time()
         return _oturum.get(adres, timeout=zaman_asimi, stream=stream,
-                           allow_redirects=yonlendir, verify=True), None
+                           allow_redirects=yonlendir, verify=True, **istek), None
     except requests.exceptions.SSLError as e:
         if olcum is not None:
             olcum["basla"] = time.time()
         yanit = _oturum.get(adres, timeout=zaman_asimi, stream=stream,
-                            allow_redirects=yonlendir, verify=False)
+                            allow_redirects=yonlendir, verify=False, **istek)
         return yanit, str(e)[:300]
 
 
@@ -131,12 +131,13 @@ def _link_basligi(deger):
         return []
 
 
-def sayfa_getir(url, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, izin=None, ssl_zorunlu=False):
+def sayfa_getir(url, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, izin=None, ssl_zorunlu=False, onbelleksiz=False):
     """Sayfayi indirir ve hiz/boyut olcumlerini toplar.
     Yonlendirmeler tek tek izlenir: izin(adres) verilirse her ara adres icin sorulur (robots.txt'nin
     yasakladigi bir ara adres istenmez), dongu ve EN_FAZLA_YONLENDIRME asimi ayri hata turu olarak
     doner. ttfb_ms yalnizca son yanitin basliklarinin gelis suresidir; yonlendirmeler yonlendirme_ms.
     ssl_zorunlu: sertifika dogrulanamazsa dogrulamasiz yeniden denenmez, hata dondurulur."""
+    istek = {"headers": {"Cache-Control": "no-cache", "Pragma": "no-cache"}} if onbelleksiz else {}
     olcum, zincir, gorulen = {}, [], {url}
     adres, ssl_hatasi, yonlendirme, ilk_basla = url, None, 0.0, None
 
@@ -147,9 +148,9 @@ def sayfa_getir(url, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, izin=None, ssl_zorunlu=
         while True:
             if ssl_zorunlu:
                 olcum["basla"] = time.time()
-                yanit, ssl_h = _oturum.get(adres, timeout=zaman_asimi, stream=True, allow_redirects=False), None
+                yanit, ssl_h = _oturum.get(adres, timeout=zaman_asimi, stream=True, allow_redirects=False, **istek), None
             else:
-                yanit, ssl_h = _al(adres, zaman_asimi, stream=True, yonlendir=False, olcum=olcum)
+                yanit, ssl_h = _al(adres, zaman_asimi, stream=True, yonlendir=False, olcum=olcum, **istek)
             ilk_basla = ilk_basla or olcum["basla"]
             ssl_hatasi = ssl_hatasi or ssl_h
             hedef = yanit.headers.get("Location") if yanit.status_code in YONLENDIRME_KODLARI else None
@@ -286,20 +287,34 @@ def _sinirli_oku(yanit, sinir):
     return b"".join(parcalar)
 
 
-def sitemap_bilgisi(site_koku, robots, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
-    """robots.txt'de bildirilen sitemapleri, yoksa /sitemap.xml adresini dener."""
-    anahtar = ("sitemap", site_koku)
+def sitemap_bilgisi(site_koku, robots, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, wp=False):
+    """robots.txt'de bildirilen sitemapleri, yoksa /sitemap.xml adresini dener.
+    wp=True ve robots'ta sitemap yoksa WordPress'in yaygin adresleri de aday olur; bu yedek
+    adaylardan ilk gecerli acilinca digerleri denenmez ve acilamayanlar hata sayilmaz."""
+    anahtar = ("sitemap", site_koku, True) if wp else ("sitemap", site_koku)
     if anahtar in _onbellek:
         return _onbellek[anahtar]
     # robots.txt'de goreli yazilmis sitemap adresi site kokune gore cozulur
-    adaylar = [urljoin(site_koku + "/", a) for a in (robots.get("sitemapler") or [])] or [site_koku + "/sitemap.xml"]
+    adaylar = [urljoin(site_koku + "/", a) for a in (robots.get("sitemapler") or [])]
+    yedekler = set()
+    if not adaylar:
+        adaylar = [site_koku + "/sitemap.xml"]
+        if wp:
+            adaylar += [site_koku + "/sitemap_index.xml", site_koku + "/wp-sitemap.xml"]
+            yedekler = set(adaylar)
     bilgi = {"adaylar": adaylar, "var": False, "gecerli": False, "tur": None,
              "url_sayisi": 0, "alt_sitemap_sayisi": 0, "lastmod_var": False,
              "acilan": [], "adresler": set(), "tohumlar": [], "hatali_adresler": [], "cok_buyuk": [],
              "hata": None}
     acilacak, acilan_sayi = list(adaylar), 0
 
+    ertelenen = []
+
     def _hatali(adres, neden):
+        if adres in yedekler:
+            # yedek aday acilamayabilir; hicbiri acilmazsa dongu sonunda hata sayilir
+            ertelenen.append((adres, neden))
+            return
         bilgi["hata"] = bilgi["hata"] or (adres + " -> " + neden)
         bilgi["hatali_adresler"].append(adres + " (" + neden + ")")
     while acilacak and acilan_sayi < EN_FAZLA_SITEMAP:
@@ -316,10 +331,17 @@ def sitemap_bilgisi(site_koku, robots, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
                 bilgi["cok_buyuk"].append(adres + " (50 MB üstü)")
                 continue
             kok_e = _xml_coz(ham)
+            etiket = _etiket(kok_e)
+            if etiket not in ("sitemapindex", "urlset"):
+                _hatali(adres, "Sitemap kök öğesi geçersiz")
+                continue
             bilgi["var"] = True
             bilgi["acilan"].append(adres)
             bilgi["gecerli"] = True
-            etiket = _etiket(kok_e)
+            if adres in yedekler:
+                # ilk gecerli yedek yeterli; kalan yedek adaylar acilmaz
+                acilacak = [a for a in acilacak if a not in yedekler]
+                yedekler.clear()
             bilgi["tur"] = "dizin" if etiket == "sitemapindex" else "urlset"
             dosya_url = 0
             for cocuk in kok_e:
@@ -345,6 +367,10 @@ def sitemap_bilgisi(site_koku, robots, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
             _hatali(adres, "XML çözülemedi: " + str(e)[:80])
         except (requests.RequestException, OSError, gzip.BadGzipFile, EOFError) as e:
             _hatali(adres, type(e).__name__)
+    if not bilgi["var"]:
+        yedekler.clear()
+        for adres, neden in ertelenen:
+            _hatali(adres, neden)
     # acilma sinirina takilan alt sitemap kaldiysa adres listesi eksiktir; "sayfa listede yok"
     # sonucu bu durumda guvenilir degildir
     bilgi["tam_okundu"] = not acilacak and bilgi["url_sayisi"] <= EN_FAZLA_SITEMAP_URL
@@ -442,9 +468,12 @@ def http_yonlendirme(site_koku, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
 
 
 # --------------------------------------------------------------- ana denetim
-def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
+def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, wp_yoklama=False):
     """Indirilmis bir sayfa icin site katmani denetimlerini calistirir.
-    (sorunlar, bilgi) dondurur; sorunlarin tamami katman='site' etiketlidir."""
+    (sorunlar, bilgi) dondurur; sorunlarin tamami katman='site' etiketlidir.
+    wp_yoklama=True (yonetici modu) WordPress kullanici adi ve xmlrpc yoklamalarini da yapar."""
+    from . import wp_denetim   # dongusel ice aktarmayi onlemek icin burada
+
     sorunlar = []
 
     def add(kod, ciddiyet, ayrinti=""):
@@ -523,7 +552,9 @@ def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
             add("robots_bilinmeyen_yonerge", "orta", f"{len(h)} satır, ör. {h[0]['satir']}. satır: {h[0]['metin']}")
 
     # --- sitemap
-    sitemap = sitemap_bilgisi(site_koku, robots, zaman_asimi)
+    html = getirme.get("html") or ""
+    wordpress = wp_denetim.wp_izleri(html)["wordpress"]
+    sitemap = sitemap_bilgisi(site_koku, robots, zaman_asimi, wp=wordpress)
     if not sitemap["var"]:
         # site haritasi zorunlu degil, kesfi kolaylastirir (SEO Baslangic Rehberi)
         add("sitemap_yok", "dusuk", sitemap.get("hata") or "")
@@ -539,6 +570,10 @@ def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
     if sitemap.get("cok_buyuk"):
         add("sitemap_cok_buyuk", "orta", ", ".join(sitemap["cok_buyuk"][:2])[:200])
     sitemapte = (url_anahtari(son_url) in sitemap["adresler"]) if sitemap.get("adresler") else None
+
+    # --- WordPress (yalnizca WordPress izi varsa)
+    for kod, c, a in wp_denetim.wp_denetimi(html, site_koku, wp_yoklama):
+        add(kod, c, a)
 
     # --- hiz ve boyut
     ttfb = getirme.get("ttfb_ms") or 0
@@ -575,8 +610,9 @@ def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
              "robots": {k: v for k, v in robots.items() if k != "_parser"},
              "sitemap": {**{k: v for k, v in sitemap.items() if k not in ("adresler", "tohumlar")},
                          "adres_ornegi": sorted(sitemap["adresler"])[:3]},
-             "sitemapte": sitemapte,
-             "x_robots_yonergeleri": sorted(xrt)}
+             "sitemapte": sitemapte, "x_robots_yonergeleri": sorted(xrt)}
+    if wordpress:
+        bilgi["wordpress"] = True
     return sorunlar, bilgi
 
 

@@ -3,6 +3,7 @@ durumu tutar. Ayni anda tek bir is calisir (tarama, dogrulama, sifirlama vb.); t
 sunuculari bundan bagimsiz arka plan surecleridir. Analiz, puanlama ve duzeltme burada yapilmaz: hepsi
 yonet.py ve digerlerinde; sayilar sonuc klasorlerindeki raporlardan okunur (plan.py, sonuclar.py).
 """
+import json
 import os
 import re
 import subprocess
@@ -91,6 +92,7 @@ class Cekirdek:
         self.sunucular = {"test": None, "web": None}
         self.baslatilan_pidler = []
         self.plan_klasoru = None
+        self._wp_parola = None
         self.salt_sonuc = None
         self.asama = None
         self.gunluk = []
@@ -128,7 +130,7 @@ class Cekirdek:
             del self.bildirimler[:-50]
 
     # ---- is calistirma
-    def calistir(self, ad, betik, argumanlar=(), bitince=None, iptal_edilebilir=True, sunucu=None):
+    def calistir(self, ad, betik, argumanlar=(), bitince=None, iptal_edilebilir=True, sunucu=None, ortam_ek=None):
         """Betigi alt surec olarak baslatir. sunucu verilmezse tek is yuvasini kullanir."""
         kok = self.kok()
         if not kok:
@@ -138,7 +140,8 @@ class Cekirdek:
             if sunucu is None and self.is_ is not None:
                 raise KullaniciHatasi("İşlem sürüyor", "Şu anda '" + self.is_.ad + "' çalışıyor. Bitmesini bekleyin "
                                                        "ya da İptal ile durdurun.")
-            s = Surec(ad, betik_komutu(kok / BETIKLER[betik], *argumanlar), kok, iptal_edilebilir=iptal_edilebilir)
+            s = Surec(ad, betik_komutu(kok / BETIKLER[betik], *argumanlar), kok, iptal_edilebilir=iptal_edilebilir,
+                      ortam_ek=ortam_ek)
             s.satirlar, s.bitince, s.sunucu = [], bitince, sunucu
             s.satir = lambda m, s=s: self._satir(s, m)
             s.bitti = lambda kod, iptal, s=s: self._bitti(s, kod, iptal)
@@ -234,7 +237,58 @@ class Cekirdek:
                 "gomme": [m["id"] for m in d["modeller"] if "embed" in m["id"].lower()]}
 
     # ---- tarama
-    def tara(self, mod, adresler, kok, model, sohbet, gomme, sayfa, derinlik, site_modu):
+    @staticmethod
+    def _wp_kimligi(wp):
+        if not isinstance(wp, dict):
+            raise KullaniciHatasi("Geçersiz WordPress hedefi", "WordPress site adresini ve kullanıcı adını girin.")
+        site = wp.get("site")
+        kullanici = wp.get("kullanici")
+        if not isinstance(site, str) or not isinstance(kullanici, str) or not kullanici.strip():
+            raise KullaniciHatasi("WordPress hedefi eksik", "WordPress site adresini ve kullanıcı adını girin.")
+        site = site.strip().rstrip("/")
+        if not ay.wp_adresi_gecerli_mi(site):
+            raise KullaniciHatasi("Geçersiz WordPress adresi", "WordPress sitesinin http ya da https adresini girin.")
+        return site, kullanici.strip()
+
+    def wp_durumu(self, adaptor):
+        if not adaptor or adaptor.get("tur") != "wordpress":
+            return None
+        site, kullanici = self._wp_kimligi(adaptor)
+        kayitli = self._wp_parola
+        return {"site": site, "kullanici": kullanici,
+                "parola_gerekli": kayitli is None or kayitli[0] != (site, kullanici)}
+
+    def _wp_ortami(self, adaptor, girilen):
+        hedef = self.wp_durumu(adaptor)
+        if isinstance(girilen, dict) and girilen.get("tur") == "yerel":
+            if not hedef:
+                return None
+            raise KullaniciHatasi("Hedef değişti", "İşlemi yeniden açıp hedefi kontrol edin.")
+        if girilen is not None and (not hedef or self._wp_kimligi(girilen) != self._wp_kimligi(hedef)):
+            raise KullaniciHatasi("Hedef değişti", "İşlemi yeniden açıp hedefi kontrol edin.")
+        if not hedef:
+            return None
+        kimlik = self._wp_kimligi(hedef)
+        parola = girilen.get("parola") if girilen is not None else None
+        if parola is not None and (not isinstance(parola, str) or any(k in parola for k in "\r\n\0")):
+            raise KullaniciHatasi("Geçersiz parola", "WordPress uygulama parolasını yeniden girin.")
+        if not parola or not parola.strip():
+            if hedef["parola_gerekli"]:
+                raise KullaniciHatasi("Parola gerekli", "WordPress uygulama parolasını yeniden girin.")
+            parola = self._wp_parola[1]
+        return {"SEO_WP_HEDEF": json.dumps(kimlik), "SEO_WP_PAROLA": parola}
+
+    def _wp_parolayi_tut(self, adaptor, ortam):
+        if ortam:
+            self._wp_parola = (self._wp_kimligi(adaptor), ortam["SEO_WP_PAROLA"])
+
+    def tara(self, mod, adresler, kok, model, sohbet, gomme, sayfa, derinlik, site_modu, wp=None):
+        if mod == "yonetici" and wp is not None:
+            wp_site, wp_kullanici = self._wp_kimligi(wp)
+            wp_adaptor = {"tur": "wordpress", "site": wp_site, "kullanici": wp_kullanici}
+            adresler = [wp_site]
+        else:
+            wp_adaptor = None
         if not adresler:
             raise KullaniciHatasi("Adres yok", "Taranacak site adresini girin.")
         if mod == "yonetici" and len(adresler) != 1:
@@ -255,10 +309,18 @@ class Cekirdek:
         model_arg = (["--model", sohbet, *(["--embed-model", gomme] if gomme else []),
                       "--lm-url", self.ayar["lm_url"]]) if model else []
         if mod == "yonetici":
-            self.calistir("Yönetici taraması", "yonet",
-                          ["tara", "--kok", kok, "--url", adresler[0], "--sayfa", sayfa, "--derinlik", derinlik,
-                           *model_arg, *(["--oto-uygula"] if self.ayar.get("oto_uygula") else [])],
-                          bitince=self._plan_hazir)
+            with self.kilit:
+                ortam = self._wp_ortami(wp_adaptor, wp)
+                hedef = ["--wp-site", wp_site, "--wp-kullanici", wp_kullanici] if wp_adaptor else ["--kok", kok]
+                kopru = wp.get("kopru_dosyasi") if wp_adaptor else None
+                if kopru and (not isinstance(kopru, str) or "\0" in kopru):
+                    raise KullaniciHatasi("Köprü dosyası geçersiz", "Bir JSON dosyası yolu girin.")
+                kopru_arg = ["--wp-kopru-degerleri", kopru.strip()] if kopru and kopru.strip() else []
+                oto = ["--oto-uygula"] if not wp_adaptor and self.ayar.get("oto_uygula") else []
+                self.calistir("Yönetici taraması", "yonet",
+                              ["tara", *hedef, "--url", adresler[0], "--sayfa", sayfa, "--derinlik", derinlik,
+                               *model_arg, *kopru_arg, *oto], bitince=self._plan_hazir, ortam_ek=ortam)
+                self._wp_parolayi_tut(wp_adaptor, ortam)
         else:
             self.calistir("Salt okunur tarama", "salt",
                           ["--adres", *adresler, "--sayfa", sayfa, "--derinlik", derinlik,
@@ -278,25 +340,45 @@ class Cekirdek:
         self.calistir("Onayları kaydet", "yonet", ["onayla", self.goreli(klasor), *argumanlar],
                       iptal_edilebilir=False)
 
-    def uygulama_ozeti(self, klasor):
-        plan = pl.plani_oku(klasor)
+    def uygulama_ozeti(self, klasor, plan=None):
+        if plan is None:
+            plan = pl.plani_oku(klasor)
         kararlar = pl.kararlari_oku(klasor)
+        adaptor = (plan.get("hedef") or {}).get("adaptor") or {}
         return {"yazilacak": pl.onaylanan_sayisi(plan, kararlar),
                 "geri_cekilecek": pl.geri_cekilecek_sayisi(plan, kararlar),
                 "zaten": sum(1 for d in plan["degisiklikler"] if d["durum"] == "uygulandi"),
-                "kok": ((plan.get("hedef") or {}).get("adaptor") or {}).get("kok") or ""}
+                "kok": adaptor.get("kok") or "",
+                "wp": self.wp_durumu(adaptor)}
 
-    def uygula(self, klasor):
-        o = self.uygulama_ozeti(klasor)
-        if not (o["yazilacak"] or o["geri_cekilecek"] or o["zaten"]):
-            raise KullaniciHatasi("Onaylı değişiklik yok", "Uygulanacak onaylı değişiklik yok. Önce Onay ekranından "
-                                                           "önerileri onaylayın.")
-        self.calistir("Uygula", "yonet", ["uygula", self.goreli(klasor)], iptal_edilebilir=False)
+    def uygula(self, klasor, wp=None):
+        with self.kilit:
+            plan = pl.plani_oku(klasor)
+            if plan.get("yarim_asama"):
+                raise KullaniciHatasi("İşlem yarıda kaldı",
+                                       "Önceki işlem yarıda kaldı. Sonuçlar ekranından son uygulamayı geri alın.")
+            o = self.uygulama_ozeti(klasor, plan)
+            if not (o["yazilacak"] or o["geri_cekilecek"] or o["zaten"]):
+                raise KullaniciHatasi("Onaylı değişiklik yok", "Uygulanacak onaylı değişiklik yok. Önce Onay ekranından "
+                                                               "önerileri onaylayın.")
+            adaptor = (plan.get("hedef") or {}).get("adaptor")
+            ortam = self._wp_ortami(adaptor, wp)
+            self.calistir("Uygula", "yonet", ["uygula", self.goreli(klasor)],
+                          iptal_edilebilir=False, ortam_ek=ortam)
+            self._wp_parolayi_tut(adaptor, ortam)
 
-    def geri_al(self, site_klasoru):
-        if not sn.geri_alinabilir(site_klasoru):
-            raise KullaniciHatasi("Geri alınacak uygulama yok", "Bu site için geri alınabilir bir uygulama yok.")
-        self.calistir("Geri al", "yonet", ["geri-al", self.goreli(site_klasoru)], iptal_edilebilir=False)
+    def geri_al(self, site_klasoru, wp=None, beklenen_sonuc=None):
+        with self.kilit:
+            bilgi = sn.son_uygulama(site_klasoru)
+            if not bilgi or bilgi.get("durum") == "geri_alindi":
+                raise KullaniciHatasi("Geri alınacak uygulama yok", "Bu site için geri alınabilir bir uygulama yok.")
+            if beklenen_sonuc is not None and Path(bilgi["sonuc"]).name != beklenen_sonuc:
+                raise KullaniciHatasi("Son uygulama değişti", "Geri almayı yeniden açıp uygulamayı kontrol edin.")
+            adaptor = bilgi.get("adaptor")
+            ortam = self._wp_ortami(adaptor, wp)
+            self.calistir("Geri al", "yonet", ["geri-al", self.goreli(site_klasoru)],
+                          iptal_edilebilir=False, ortam_ek=ortam)
+            self._wp_parolayi_tut(adaptor, ortam)
 
     # ---- test sitesi ve web arayuzu
     def sunucu_baslat(self, ad):
@@ -361,6 +443,7 @@ class Cekirdek:
         for s in [self.is_, *self.sunucular.values()]:
             if s:
                 s.bekle(5)
+        self._wp_parola = None
         self._durdur.set()
         self._durum_istegi.set()
 

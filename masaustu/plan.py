@@ -29,8 +29,8 @@ def asamalar(plan):
 
 
 def kilitli_mi(plan):
-    """Onayli asama tamamlandiysa ya da uygulama geri alindiysa kararlar degistirilemez."""
-    return bool(plan.get("geri_alindi")) or "onayli" in asamalar(plan)
+    """Yarida kalan, geri alinan ya da onayli asamasi tamamlanan plan degistirilemez."""
+    return bool(plan.get("geri_alindi") or plan.get("yarim_asama")) or "onayli" in asamalar(plan)
 
 
 def durum_metni(d):

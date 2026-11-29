@@ -15,7 +15,8 @@ def _zaman(ad):
 
 def son_uygulama(site_klasoru):
     try:
-        return json.loads((Path(site_klasoru) / "son_uygulama.json").read_text(encoding="utf-8"))
+        bilgi = json.loads((Path(site_klasoru) / "son_uygulama.json").read_text(encoding="utf-8"))
+        return bilgi if isinstance(bilgi, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -37,7 +38,15 @@ def klasor_bilgisi(k):
     u = _uygulama_kaydi(k) if (k / "uygulama.json").exists() else None
     adlar = [a["ad"] for a in (u or {}).get("asamalar") or []]
     var = u is not None
-    if var and u.get("geri_alindi"):
+    geri_alma = (u or {}).get("geri_alindi")
+    isaret = (son_uygulama(k.parent) or {}) if yonetici else {}
+    isaret_sonuc = isaret.get("sonuc")
+    isaret_durumu = isaret.get("durum") if isinstance(isaret_sonuc, str) and Path(isaret_sonuc) == k else None
+    if isaret_durumu == "geri_alindi":
+        durum = "geri alındı"
+    elif isaret_durumu == "kismen_geri_alindi" or (isinstance(geri_alma, dict) and geri_alma.get("atlanan")):
+        durum = "kısmen geri alındı"
+    elif geri_alma:
         durum = "geri alındı"
     elif var and ("onayli" in adlar or not adlar):
         durum = "uygulandı"                   # asamasiz kayit: eski tek seferlik uygulama

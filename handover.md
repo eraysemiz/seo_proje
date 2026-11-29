@@ -1,7 +1,38 @@
 # HANDOVER: Yerel Dil Modeli ile SEO Denetimi ve İyileştirme
 
-Son güncelleme: **1 Kasım 2026** · Aktif dal: `arayuz-yenileme` (`yz-ogretme-iyilestirme` = `9ad1db1` üzerinden;
-arayüz değişiklikleri commit'lenmedi, hiçbir dal `main`'e birleştirilmedi).
+> **29 Kasım 2026 · Güncel devam noktası**
+>
+> **Köprü eklentisi 0.1.0:** İkinci aşama tamamlandı. Kaynak ve kullanım rehberi
+> `wordpress-kopru/` altında. Kurulabilir ZIP `dist/seo-denetim-kopru.zip`, masaüstü paketi
+> `dist/SEO_Denetim/SEO_Denetim.exe`. Kod commitlenmedi veya gönderilmedi.
+>
+> **Kararlar:** Yazı ve sayfa alanları canonical, SEO başlığı/açıklaması, Open Graph, JSON-LD,
+> robots meta, tema destekliyorsa charset ve viewport ile WordPress ek kimliğine bağlı alt metnidir.
+> Site alanları sanal robots.txt ekleri, aynı site içi GET/HEAD 301, çekirdek sitemap filtreleri ve
+> kayıtlı betiklerde defer. Sabit tema HTML'i ve fiziksel robots.txt sunucunun veya temanın işidir.
+> Açık risk onayından sonra yedek alınır. REST WordPress yetkilerini ve atomik revizyonu kontrol
+> eder. Yanıtı doğrulanamayan yazma başka bir düzenlemenin üzerine yazmak için kullanılamaz.
+> JSON-LD mevcut eklenti grafiğini korur. Kullanıcı site geneli ayarları JSON dosyasıyla isteyebilir.
+>
+> **Doğrulama:** Python 723 geçti, 2 atlandı. Graphify ve EXE derlemesi geçti. WordPress Playground,
+> REST yetkisini, tek canonical çıktısını ve geri almayı, robots, yönlendirme, sitemap ve defer
+> davranışlarını yerel HTTP ile doğruladı. Üretim sitesi ve HTTP uygulama parolası denenmedi.
+> Kullanıcı tamamlandığında veya beş saatlik kullanımda %5'ten az kalınca bilgisayarın
+> kapatılmasını istedi.
+>
+
+> **Mevcut WordPress paketi:** Görev 1–3 index'te. Görev 4–8 uygulandı ve çalışma ağacında duruyor.
+> Son tam test 713 geçti, 2 atlandı. Sahte REST ile onay, yazma, yeniden tarama ve geri alma doğrulandı.
+> Gerçek WordPress sitesi kullanılmadı. Graphify güncellendi. Güncel EXE 15 duman testi adımını geçti.
+> Kapanış gözlemi iki alt süreci çalışıyor gösterdiği için test 1 koduyla çıktı. Sonraki denetimde iki
+> süreç de sonlanmıştı ve portlar kapalıydı. Rapor: `build/wp-smoke-8p8fxbtd/son-oto-rapor.json`.
+> Paket tarafında kalan iş, ilk kapanış gözlemini incelemek ve sonuca göre SDD defteri ile index sınırını
+> güncellemek. Commit ve push yalnızca kullanıcı isteyince yapılır.
+
+Önceki devir: **28 Kasım 2026** · `main` = `42c73d2` · Aktif dal: `wordpress-destegi` (`42c73d2`'den, commit yok;
+ayrı çalışma ağacı: `..\seo_proje-wordpress`). **WordPress işi yarım ve kullanıcının isteğiyle durduruldu; devam
+etmeden önce §8 "WordPress desteği" bölümünü okuyun.** Bu güncelleme yalnızca WordPress işini ve onu ilgilendiren
+yerleri kapsar. Diğer bölümlerdeki durum bilgileri yanlarında yazan tarihe aittir; 1–28 Kasım arası için `git log`'a bakın.
 Ayrıntılı kullanım: [README.md](README.md). Bu belgenin önceki sürümü (ödev bağlamı, Düzce birim
 siteleri bulguları, 20–23 Ekim notları) git geçmişinde: `git show 14d2142:handover.md`.
 
@@ -94,6 +125,8 @@ dist/SEO_Denetim/SEO_Denetim.exe --oto-test rapor.json   # tam döngüyü arayü
 | `seo_app/boru.py` | Sayfa analiz akışı ve toplu/site taraması (`topluca_analiz`) |
 | `seo_app/kategoriler.py` | Kural çözer / YZ önerir / Elle düzeltilir + risk + olası etki |
 | `seo_app/yonetici.py`, `duzeltme.py`, `yz_oneri.py`, `yazma.py`, `html_konum.py` | Yönetici modu: akış, değişiklik planı, YZ önerisi doğrulama, yazma adaptörü, HTML konumları |
+| `seo_app/wp_denetim.py` | WordPress denetimleri (sürüm, SEO eklentisi; kullanıcı adı ve xmlrpc yoklamaları yalnızca `wp_etkin_yoklama` ile, varsayılan kapalı). Yönetici ve standart taramalarda pasif denetimler kullanılır |
+| `seo_app/wordpress.py` | `WordPressAdaptoru`: WP REST ile okuma, yazma, yedek, geri alma. Yönetici taraması, onaylı uygulama ve geri alma akışına bağlı |
 | `seo_app/rapor.py`, `web.py`, `sablonlar/`, `statik/` | HTML raporlar ve arayüz |
 | `masaustu/` | Masaüstü uygulaması (pywebview + yerel Flask, `127.0.0.1`): betikleri alt süreç olarak çalıştırır; arayüz `masaustu/arayuz/`. seo_app'i içe aktarmaz. |
 | `masaustu/salt_okunur.py` | Salt okunur taramanın komut satırı karşılığı (`web.ayarlari_dogrula` + `boru.topluca_analiz`) |
@@ -131,7 +164,8 @@ dist/SEO_Denetim/SEO_Denetim.exe --oto-test rapor.json   # tam döngüyü arayü
   değiştirilmedi. Kategori ayrı bir gösterim katmanıdır.
 - **Yazma adaptörü** (`seo_app/yazma.py`):
   - `SiteAdaptoru` arayüzü: oku, yaz, listele, yedekle, geri_al.
-  - Tek uygulama `YerelDosyaAdaptoru`. FTP/SFTP/CMS adaptörleri henüz uygulanmadı.
+  - Yönetici akışı hedefe göre `YerelDosyaAdaptoru` veya `WordPressAdaptoru` kullanır (§8).
+    FTP/SFTP adaptörü yok.
   - `..`, mutlak yol, symlink ve junction reddedilir. Aracın klasörü ve `sonuclar/` hedef olamaz.
 - **Aşamalı uygulama** (`duzeltme.uygula(..., asama)`):
   - İlk yazmadan önce tam yedek alınır (`yedek/`); onaylı aşama aynı yedeği kullanır.
@@ -144,6 +178,15 @@ dist/SEO_Denetim/SEO_Denetim.exe --oto-test rapor.json   # tam döngüyü arayü
   - Model önerileri uygulama anında yeniden doğrulanır.
   - Aşama kaydı `plan["asamalar"]`: ad, zaman, yazılan dosyalar, ölçüldüğü tarama klasörü
     (`None` = yazıldı ama taranmadı; dosya yazılmadıysa önceki ölçüm geçerli).
+- **Yarıda kesilen yazmalar (`wordpress-destegi` dalı, Görev 3; yeniden incelenmedi, yerel siteleri de etkiler):**
+  - Her yazmadan önce yazılacak hash `plan["dosya_yaziliyor"]` içine kaydedilir. Sonuç kesinleşince silinir.
+  - İlk yazmadan önce sırayla `son_uygulama.json` ve plan kaydedilir. Önceki çalışmanın geri alma kaydı,
+    yeni çalışma hiçbir şey yazmazsa geri konabilsin diye saklanır.
+  - `plan["yarim_asama"]` doluysa aşama yeniden çalıştırılamaz, önce geri alınır. Plan, yeniden taramadan önce de kaydedilir.
+  - Yedek geçici klasörde hazırlanıp doğrulanır, sonra yerine taşınır. Yedeği plandaki özgün içerikle
+    eşleşmeyen dosyaya/alana ilk yazma reddedilir. JSON kayıtları atomiktir.
+  - WordPress'te geri alma yalnızca aracın yazdığı kayıtlı değerlerin üzerine yazar. Alan atlanırsa durum
+    `kismen_geri_alindi` olur ve yeniden denenebilir. Aracın yazmadığı, sonradan değişen alanlar `disarida_degisen` içindedir.
 - **Bulgu durumları** (`yonetici.bulgu_durumlari`): başlangıç taramasındaki her (sorun, sayfa) için
   `cozuldu_otomatik` / `cozuldu_onayli` / `onay_bekliyor` / `reddedildi` / `basarisiz` /
   `dogrulanmadi` / `elle`. "Çözüldü" yalnızca yeniden taramaya dayanır. Bulgu → değişiklik eşlemesi:
@@ -394,9 +437,80 @@ py yonet.py geri-al sonuclar/127.0.0.1                      # 6. geri al (ya da 
     Bilgi tabanı salt okunur, Google'dan içerik çekme yok; WebView2 gerekir; raporlar koyu temada açık kalır.
   - Duraklatılmış iş: doğrulama seti deneyi `--devam sonuc_2026-10-28_16-40-20` ile sürdürülür (7 site bitti).
 
+- **28 Kasım (`42c73d2`, `main`): düzeltmeler kullanıcı onayı ister.** `oto_uygula` varsayılanı kapalıdır. Aynı
+  sorunun önerileri topluca onaylanabilir; zorunlu onaylı, yer tutuculu ve yüksek riskli olanlar toplu onaya girmez
+  (`duzeltme.onay_kaynagi`, `toplu_onaylanabilir_mi`). Testler: 395 geçti, 1 atlandı.
+- **28 Kasım (commit'lenmedi, `wordpress-destegi`): WordPress desteği başladı.** Durum §8'de.
+
 ## 8. Mevcut durum
 
-- **Testler:** `py -m pytest -q` → 328 geçti, 1 atlandı (Windows'ta sembolik bağlantı yetkisi yok; 27 Ekim).
+### WordPress desteği (28 Kasım geliştirme kaydı)
+
+- **Kapsam (kullanıcı kararı):** WP REST API ile yazma, WP'ye özgü denetimler, arayüz olarak yalnızca masaüstü
+  (`yonet.py` onun alt süreci olduğu için gereken argümanları alır). Test için WP sitesi yok, testler sahte
+  yanıtlarla yapılır; **gerçek sitede hiç denenmedi.** PHP köprü eklentisi ikinci aşamadır, bu dalda yapılmaz.
+- **Belgeler:** `docs/superpowers/specs/2026-11-28-wordpress-destegi-design.md` (tasarım, onaylı) ve
+  `docs/superpowers/plans/2026-11-28-wordpress-destegi.md` (8 görev). Yöntem: alt ajanlar; her görev ayrıca incelenir.
+- **Defter:** `.superpowers/sdd/2026-11-28-wordpress-destegi/progress.md`. Bütün kararlar ve devam noktası burada
+  (**en sondaki** "RESUME HERE"). Görev özetleri, ek kurallar ve raporlar aynı klasörde. Planla çelişen yerde
+  defterdeki ve `task-*-ek*.md` / `task-*-fix-round-*.md` dosyalarındaki yeni kararlar geçerlidir; onaylı tasarım
+  bağlayıcıdır. Bu klasör git dışında: `git clean -fdx` ya da çalışma ağacını kaldırmak onu siler.
+
+| Görev | Durum |
+|---|---|
+| 1. Tarama denetimleri | Bitti, onaylandı (index'te) |
+| 2. `WordPressAdaptoru` okuma/yazma | Bitti, onaylandı (index'te) |
+| 3. Yedek, geri alma, yarıda kesilme güvenliği | Bitti, bağımsız incelemede onaylandı |
+| 4. Adaptör seçimi ve parola | Uygulandı, test edildi |
+| 5. WP önerileri (`wp_plan.py`) ve onay akışı | Sahte REST ile uçtan uca doğrulandı |
+| 6. CLI ve önbelleksiz yeniden tarama | Uygulandı, test edildi |
+| 7. Masaüstü ve `.exe` | Derlendi, 15/15 adım geçti. Kapanış kontrolü açık |
+| 8. Belgeler ve `graphify`; ardından dalın son incelemesi | README ve grafik güncel. SDD ve index son doğrulamayı bekliyor |
+
+- **Testler (çalışma ağacı, 28 Kasım):** `py -m pytest -q` → **713 geçti, 2 atlandı**. Atlananlar: sembolik bağlantı
+  yetkisi ve git dışındaki 58 sitelik tarama verisi (çalışma ağacında yok).
+- **Git:** commit ve push yok. Onaylanan görevler `git add -A` ile index'e alınır; bir sonraki görevin farkı
+  `git diff` ile görülür. Görev 3 onaylandı ve index'e alındı. Alt ajanlar git durumunu değiştirmez.
+- **Görev 3 incelemesi:** 1 kritik (C1) ve 5 önemli (I1–I5) hata bulundu. Alt ajan bunları ve 5 küçük hatayı (M1–M5)
+  düzelttiğini bildirdi. Bulgular ve kurallar `task-3-fix-round-1.md`, sonuçlar `task-3-report.md` içinde.
+  Düzeltmelerden önceki dosyalar `onceki-t3r1/` klasöründe (`yonet.py` yok, onun için `git diff yonet.py`).
+- **Son okuma hatası giderildi:** Geri yükleme doğrulandıktan sonra son okuma başarısız olursa aracın
+  bildiği hash'ler yeniden deneme için korunur. Araç kendi değeri geri gelirse alanı yeniden geri alır.
+  Alan elle düzenlendiyse yazılmaz ve geri alma kısmi kalabilir. İki senaryo da sahte REST yanıtlarıyla test edildi.
+- **Yeniden inceleme:** Mevcut yedeğin adaptör tanımı yazmadan önce denetleniyor. Rapor, geri almada
+  dokunulmayan bir alanın yedekle eşleştiğini söylemiyor. Bu iki senaryonun hedefli testleri geçti.
+- **Bilinen sınırlar:**
+  - **A:** WP değeri değiştirerek kaydeder ve süreç o anda kapanırsa, araç bu değeri başkasının düzenlemesinden
+    ayıramaz. Alan atlanır ve raporlanır.
+  - **C:** Geri alma bittikten ya da geri çevirme doğrulandıktan sonra siteye ulaşan bir yazma isteği fark edilmez.
+  - REST'te koşullu yazma yok: son okuma ile yazma arasındaki düzenleme ezilebilir.
+  - Yazma yanıtı kullanılamıyor ve ne eski ne yeni değer okunuyorsa tasarımın 8. bölümü gereği eski değer geri
+    yazılır. O anda yapılmış bir düzenleme de ezilebilir.
+  - Yedek, plandan sonra yapılmış bir düzenleme içeriyorsa o alana yazılmaz; yeniden tarama gerekir.
+  - Sonuç klasöründe (yerelde) kalan `~xxxx` ve `yedek_yarim_*` yedek artıkları otomatik silinmez; site içeriği barındırabilir.
+- **Düzeltme:** `task-3-ek-2.md` (R10) masaüstündeki İptal'in yazmayı kesebildiğini söylüyor. Bu, **Uygula** ve
+  **Geri al** için yanlış: ikisi iptal edilemez ve sürerken uygulama kapatılamaz (`cekirdek.py`). Tarama iptal
+  edilebilir; `oto_uygula` açıksa (varsayılan kapalı) otomatik yazma da taramanın içinde kesilebilir. Çökme, elektrik
+  kesintisi ya da sürecin dışarıdan sonlandırılması yazmayı yine kesebilir, yani R10 gereklidir.
+- **Sonraki görevlere aktarılanlar:**
+  - **Görev 4:** Adaptöre `alanlar` olarak plandaki `dosya_hashleri` anahtarları verilmeli, yoksa yedek boş kalır.
+    `yonetici.py`'deki geçici `.get("kok")` satırları kaldırılmalı. `yedekle`'nin `FileNotFoundError`'ı anlaşılır bir
+    mesaja çevrilmeli. Parola yalnızca `SEO_WP_PAROLA` ortam değişkeninden okunur; hiçbir dosyaya ya da argümana yazılmaz.
+  - **Görev 7:** Kısmi geri alma doğru gösterilmeli, `yarim_asama` varken "Uygula" sunulmamalı.
+  - **Görev 8:** README'ye WordPress kullanımı ve yukarıdaki sınırlar yazılmalı, bu bölüm son duruma getirilmeli.
+  - **Son inceleme:** Site modunda sitemap tohumlaması WP adaylarını kullanmıyor (`boru.py`). Bir düzenleme
+    yazılamazsa daha önce uygulanmış değişiklik "başarısız" görünebiliyor (M6). Diğer küçük maddeler defterde.
+- **28 Kasım tarihli eski devam sırası (Görev 3 incelemesi):**
+  1. 5 saatlik kullanım limitine bakın. Kullanıcı kuralı: kullanım %95'e ulaşınca durulur. Son duruşta %81'di ve
+     son düzeltme turu yaklaşık 20 puan harcamıştı.
+  2. Testleri çalıştırın (beklenen: 655 geçti, 2 atlandı).
+  3. Açık hatayı önce testini yazarak düzelttirin.
+  4. Görev 3'ün düzeltmelerini (C1, I1–I5, M1–M5 ve açık hata) ayrı bir gözden geçiriciye yeniden inceletin.
+  5. Onaylanırsa `git add -A` çalıştırıp Görev 4'e geçin.
+
+### Önceki durum notları
+
+- **Testler (27 Ekim):** `py -m pytest -q` → 328 geçti, 1 atlandı (Windows'ta sembolik bağlantı yetkisi yok).
   Python 3.13 derleme ortamında 289'luk sürümde denendi; 290'lık sürüm 3.13'te koşulmadı `[doğrulanmalı]`.
 - **.exe oto-testi (26 Ekim, `seo-kurallari` = `819510f`, eşik/toplu onay değişikliklerinden önce):**
   13/13 adım, temiz kapanış (süreç kalmadı, 8080/5000 kapalı). Tespit 47/47, düzeldi 37/47
@@ -448,7 +562,7 @@ py yonet.py geri-al sonuclar/127.0.0.1                      # 6. geri al (ya da 
   - Kopya içerik (`Z08`) canonical birleştirme olarak önerilir, her zaman onay ister.
   - `defer` (`Z10`) güveni 0.6: satır içi betik bağımlılığı denetlenmiyor.
 - **Henüz uygulanmadı:**
-  - FTP/SFTP/CMS adaptörleri.
+  - FTP/SFTP adaptörleri. (WordPress: yukarıdaki bölüm.)
   - Rerank sunucusuyla gerçek deneme.
   - 58 Düzce sitesinde modelli tam tarama (önceki notlara göre) `[doğrulanmalı]`.
 - **Dallar (26 Ekim):**
@@ -506,7 +620,8 @@ py yonet.py geri-al sonuclar/127.0.0.1                      # 6. geri al (ya da 
 - **.exe kararları:**
   - Paketleme uv ile ayrı bir Python 3.13 ortamında, PyInstaller ile *onedir* olarak yapılır.
   - "Bilgi tabanı" ekranı salt okunurdur: Google'dan içerik çeken bir güncelleme betiği yok (kullanıcı onaylı).
-  - Uygula, geri al, sıfırla ve onay kaydı yarıda kesilemez (yazma işlemleri).
+  - Uygula, geri al, sıfırla ve onay kaydı masaüstünden iptal edilemez (yazma işlemleri). Tarama iptal edilebilir;
+    `oto_uygula` açıksa otomatik yazma da taramanın içinde kesilebilir.
 
 ## 10. Bilinen tuzaklar
 
@@ -529,7 +644,11 @@ py yonet.py geri-al sonuclar/127.0.0.1                      # 6. geri al (ya da 
   Flask 3.1.3). Yardımcı araç graphify'ın `tree-sitter` bağımlılığının 3.15 tekerleği yoktu; uv ile
   ayrı Python 3.13 ortamına kuruldu.
 - **Git worktree:** bu yolda (`Düzce Üniversitesi`, uzun geçici yol) `git worktree add`
-  başarısız oldu. Karşılaştırma için `git archive main | tar -x` kullanıldı.
+  başarısız oldu. Karşılaştırma için `git archive main | tar -x` kullanıldı. 28 Kasım'da proje klasörünün
+  yanındaki `..\seo_proje-wordpress` için çalıştı. Git dışındaki dosyalar (`graphify-out/`, `sonuclar/`,
+  `SORUNLAR_VE_COZUMLER.md`, `CLAUDE.md`) yeni çalışma ağacına gelmez. Sorun günlüğü ana kopyada tutulur.
+- **`sed -i` satır sonlarını bozabilir:** Git Bash'te CRLF dosyaları LF yaptı (28 Kasım). Düzenlemeden sonra
+  satır sonlarını kontrol edin.
 - **PageSpeed localhost'u ölçemez:** yerel/özel ağ adreslerinde hiç çağrılmaz ("atlandı"); önceden
   modelli döngüyü ~9 dk'ya uzatıyordu.
 - **Eski testler ve otomatik onay:** yönetici modu testleri `esik=1.01` ile (otomatik onay kapalı)
@@ -546,6 +665,9 @@ py yonet.py geri-al sonuclar/127.0.0.1                      # 6. geri al (ya da 
     bir dosya verin.
 
 ## 11. Sonraki adımlar (öncelik sırasıyla)
+
+**Önce (kullanıcı söyleyince):** WordPress desteğine §8'deki devam sırasıyla devam edin. Aşağıdaki liste daha eski
+notlardandır; başlamadan önce her maddenin hâlâ geçerli olduğunu kontrol edin.
 
 1. Hocadan konu ve kapsam onayı. Önceki notlarda "alınmadı" olarak duruyordu `[doğrulanmalı]`.
 2. Dört koşullu deneyin sonuçlarını etiketlemek: `py etiketle.py hazirla <deney klasörü>`, iki kişi

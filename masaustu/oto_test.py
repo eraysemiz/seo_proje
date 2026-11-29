@@ -379,6 +379,7 @@ class Senaryo:
 def calistir(rapor_yolu, ayar_dosyasi=None):
     import webview
     c = Cekirdek(ayar_dosyasi)
+    c.ayar["hedef_turu"] = "yerel"    # bu senaryo yalnizca yerel test sitesini kullanir
     kutu = {}
     s = api.Sunucu(c, kutu)
     pencere = webview.create_window(ay.UYGULAMA_ADI, s.adres, width=1360, height=860)

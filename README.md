@@ -339,6 +339,35 @@ test sitesi gömülmez, proje klasöründen okunur. Bu yüzden kod değişikliğ
 gerekmez. İkon `masaustu/ikon.ico` dosyasıdır; `masaustu/ikon_uret.py` ile yeniden üretilir ya da
 aynı adla başka bir ikon konabilir.
 
+### WordPress sitesini yönetmek
+
+1. WordPress yönetim panelinde **Kullanıcılar → Profil → Uygulama Parolaları** bölümünden bu araç için
+   bir parola oluşturun. WordPress uygulama parolaları için WordPress 5.6 veya üstü ve HTTPS kullanın.
+   Araç kontrollü yerel geliştirme adreslerinde HTTP’ye de izin verir. [WordPress uygulama parolaları](https://developer.wordpress.org/advanced-administration/security/application-passwords/)
+2. Masaüstünde **Yönetici → WordPress sitesi** hedefini seçin. Kurulum adresini, kullanıcı adını ve
+   uygulama parolasını girin. Parola oturum belleğinde tutulur. Uygulamayı yeniden açtıktan sonra yazma
+   veya geri alma için yeniden girilebilir.
+3. Tarama bittikten sonra **Onay** ekranında değişiklikleri inceleyin. **Uygula**, onaylanan alanları
+   yedekler, REST üzerinden yazar ve yeniden tarar. **Geri al**, aracın son yazdığı değer doğrulanabiliyorsa
+   yedeği geri yükler. Atlanan alanlar raporda görünür.
+
+Yayımlanmış yazı ve sayfa başlıkları, `unfiltered_html` yetkisine bağlı olarak ham içerikteki görsel alt
+metinleri ve REST’e açık Yoast veya Rank Math SEO alanları temel WordPress akışında düzenlenebilir.
+Standart mod pasif WordPress denetimleri ve site haritası keşfi yapar. [WordPress REST meta alanları](https://developer.wordpress.org/rest-api/extending-the-rest-api/modifyin-responses/#working-with-registered-meta-in-the-rest-api)
+
+#### SEO Denetim Köprüsü
+
+WordPress 6.3 ve PHP 7.4 veya üstünde isteğe bağlı köprü eklentisini yükleyebilirsiniz. Köprü canonical,
+robots meta, Open Graph, JSON-LD, SEO başlığı ve açıklaması, tema tarafından üretilen görsellerin alt
+metni, sanal robots.txt, 301 yönlendirmeleri, çekirdek site haritası ve WordPress betik yönetimini destekler.
+Viewport ve karakter kodlaması için tema desteği gerekir. Köprü değişiklikleri tek tek onay ve risk onayı alır.
+[Köprü kurulumu, JSON örneği ve uygulama sınırları](wordpress-kopru/README.md)
+
+Komut satırı taraması `py yonet.py tara --wp-site https://site.example --wp-kullanici seo-yonetici --url https://site.example/`
+ile başlatılır. Belirli köprü değerleri için `--wp-kopru-degerleri kopru.json` eklenebilir. `tara`, `uygula`
+ve `geri-al` işlemleri uygulama parolasını `SEO_WP_PAROLA` ortam değişkeninden okur.
+
+
 ## Modele verilen ek bağlam
 
 Deney koşulu sabittir: **`ornek+bilgi`**. Modele her taramada few-shot örnekler

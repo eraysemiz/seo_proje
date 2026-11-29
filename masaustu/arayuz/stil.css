@@ -68,7 +68,7 @@ a{color:var(--accent)}
 .btn.sade{border-color:transparent;background:none}
 .alan{display:flex;flex-direction:column;gap:5px;min-width:0}
 .alan>span,.etiket{font-size:13px;font-weight:500}
-input[type=text],input[type=number],input[type=search],select,textarea{height:32px;width:100%;padding:0 9px;border:1px solid var(--control);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
+input[type=text],input[type=password],input[type=number],input[type=search],select,textarea{height:32px;width:100%;padding:0 9px;border:1px solid var(--control);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
 textarea{height:auto;padding:7px 9px;resize:vertical}
 input:disabled,select:disabled,textarea:disabled{background:var(--raised);color:var(--muted)}
 .onay-kutu{display:inline-flex;align-items:center;gap:8px;cursor:pointer}

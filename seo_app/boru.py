@@ -50,6 +50,7 @@ VARSAYILAN_AYARLAR = {
     "geri_bildirim": "kod",       # "sayisal": yeniden denemede onceki deger ve kac karakter kisaltilacagi gider
     "aday_sayisi": 1,             # ilk denemede uretilen aday cevap sayisi (>1: dogrulayicidan gecen ilk oneri)
     "dil": "tr",
+    "onbelleksiz": False,
     "uy_robots": True,
     "bekleme_sn": 1.0,
     "zaman_asimi": canli.VARSAYILAN_ZAMAN_ASIMI,
@@ -65,6 +66,7 @@ VARSAYILAN_AYARLAR = {
     "link_siniri": 60,            # sayfa basina denetlenecek en fazla site ici baglanti
     "js_render": False,           # sayfa kurulu Chrome/Edge ile render edilip oyle denetlensin
     "ssl_zorunlu": False,         # sertifika dogrulanamazsa dogrulamasiz yeniden denenmesin
+    "wp_etkin_yoklama": False,    # yonetici modu: WordPress kullanici adi / xmlrpc yoklamalari (yalnizca GET)
     "oto_uygula": False,          # yonetici modu: True ise guven esigini gecen duzeltmeler onaysiz uygulanir
     "oto_esik": 0.8,              # yonetici modu: otomatik uygulama acikken onaysiz uygulanacaklarin guven esigi (guven.py)
 }
@@ -220,7 +222,7 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
     yaz("İndiriliyor: " + url)
     # yonlendirmelerin her ara adresi de robots.txt'ye sorulur; yasakli ara adres istenmez
     getirme = canli.sayfa_getir(url, a["zaman_asimi"], izin=(lambda adr: not _robots_engelli(adr)),
-                                ssl_zorunlu=a["ssl_zorunlu"])
+                                ssl_zorunlu=a["ssl_zorunlu"], onbelleksiz=a["onbelleksiz"])
     if not getirme.get("basarili"):
         if getirme.get("robots_engeli"):
             return _atla(getirme["robots_engeli"])
@@ -228,7 +230,7 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
                       "sure_toplam_sn": round(time.time() - t_basla, 2)})
         if getirme.get("hata_turu") in ("yonlendirme_dongusu", "cok_fazla_yonlendirme"):
             # dongu bir erisim hatasi degil, sitenin yapilandirma sorunudur; raporda kodu ve zinciriyle gorunur
-            kayit["sorunlar"] = canli.canli_denetim(getirme, a["zaman_asimi"])[0]
+            kayit["sorunlar"] = canli.canli_denetim(getirme, a["zaman_asimi"], wp_yoklama=a.get("wp_etkin_yoklama", False))[0]
             kayit["site_bilgi"] = {"yonlendirme_zinciri": getirme.get("yonlendirme_zinciri")}
         yaz("HATA: " + str(getirme.get("hata")))
         return kayit
@@ -237,7 +239,7 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
     if canli.kok(son) != canli.kok(url) and _robots_engelli(son):
         return _atla(son)
     html = getirme["html"]
-    site_sorunlari, site_bilgi = canli.canli_denetim(getirme, a["zaman_asimi"])
+    site_sorunlari, site_bilgi = canli.canli_denetim(getirme, a["zaman_asimi"], wp_yoklama=a.get("wp_etkin_yoklama", False))
     kayit["site_bilgi"] = site_bilgi
     kayit["durum_kodu"] = getirme.get("durum_kodu")
     site_url = son                                    # canonical ve karisik icerik denetimi icin
@@ -493,7 +495,7 @@ def topluca_analiz(hedefler, ayarlar, ogretme_klasoru, sonuc_koku, alt_yol=None,
     if site_modu:
         yaz("Site taraması: en fazla " + str(sinir) + " sayfa, " + str(a["en_fazla_derinlik"]) + " tıklama derinliği")
     rapor, site_kayitlari = [], {}                  # site klasoru -> o sitenin kayitlari
-    sitemap_adresleri, tohumlanan = [], set()
+    sitemap_adresleri, tohumlanan = [], {}
     i = 0
     while len(kuyruk) and i < sinir:
         if iptal and iptal():
@@ -525,10 +527,13 @@ def topluca_analiz(hedefler, ayarlar, ogretme_klasoru, sonuc_koku, alt_yol=None,
                     if tarama.taranabilir(hedef, kok_host):
                         kuyruk.ekle(hedef, derinlik + 1, "bağlantı")
             site_kok = canli.kok(kayit.get("site_url") or adres)
-            if a["sitemap_tohum"] and site_kok not in tohumlanan:
-                tohumlanan.add(site_kok)
+            wp = bool((kayit.get("site_bilgi") or {}).get("wordpress"))
+            if a["sitemap_tohum"] and (site_kok not in tohumlanan or (wp and not tohumlanan[site_kok])):
                 robots = canli.robots_bilgisi(site_kok, a["zaman_asimi"])
-                tohumlar = canli.sitemap_bilgisi(site_kok, robots, a["zaman_asimi"]).get("tohumlar") or []
+                sitemap = canli.sitemap_bilgisi(site_kok, robots, a["zaman_asimi"], wp=wp)
+                # Standart sitemap yoksa sonradan gorulen WP izi yedek adresleri bir kez dener.
+                tohumlanan[site_kok] = wp or bool(sitemap.get("gecerli"))
+                tohumlar = sitemap.get("tohumlar") or []
                 sitemap_adresleri += tohumlar
                 eklenen = sum(1 for t in tohumlar if tarama.taranabilir(t, kok_host) and
                               kuyruk.ekle(t, None, "sitemap", yedek=True))
