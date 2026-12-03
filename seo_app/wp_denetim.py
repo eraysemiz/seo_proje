@@ -73,8 +73,9 @@ def _xmlrpc_acik(site_koku, al):
     return durum == 405 or "XML-RPC server accepts POST requests only" in (metin or "")
 
 
-def wp_denetimi(html, site_koku, etkin=False, al=None):
-    """[(kod, ciddiyet, ayrinti)] dondurur. WordPress degilse bos liste. etkin=False iken ag istegi yapilmaz."""
+def wp_denetimi(html, site_koku, etkin=False, al=None, seo_eklentisi=None):
+    """[(kod, ciddiyet, ayrinti)] dondurur. WordPress degilse bos liste. etkin=False iken ag istegi yapilmaz.
+    seo_eklentisi: HTML'de izi olmayan ama baska yoldan (REST alanlari) kesin taninan SEO eklentisi."""
     izler = wp_izleri(html)
     if not izler["wordpress"]:
         return []
@@ -83,7 +84,7 @@ def wp_denetimi(html, site_koku, etkin=False, al=None):
         bulgular.append(("wp_surum_gorunuyor", "dusuk", "WordPress " + izler["surum"]))
     if izler["yoast"] and izler["rankmath"]:
         bulgular.append(("wp_seo_eklentisi_cakisiyor", "orta", "Yoast SEO ve Rank Math izleri birlikte var"))
-    elif not izler["yoast"] and not izler["rankmath"]:
+    elif not izler["yoast"] and not izler["rankmath"] and not seo_eklentisi:
         bulgular.append(("wp_seo_eklentisi_yok", "dusuk", "Yoast SEO ya da Rank Math izi bulunamadı"))
     if etkin:
         # yalnizca etkin yoklamalar site basina onbelleklenir; pasif bulgular her sayfanin kendi HTML'inden gelir

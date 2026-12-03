@@ -145,6 +145,7 @@ ACIKLAMA = {
     "url_buyuk_harf": "Adreste büyük harf var (aynı sayfa farklı yazımlarla ayrı adres sayılabilir)",
     "yumusak_404": "Hata sayfası 200 durum koduyla dönüyor (yumuşak 404)",
     "sitemap_yonlendirme": "Sitemap'te yönlendirilen bir adres listeleniyor",
+    "sitemap_farkli_alan": "Sitemap başka bir alan adındaki adresleri listeliyor",
     # --- SEO kural listesine gore eklenen denetimler ---
     "canonical_kirik": "Canonical'ın gösterdiği adres hata kodu (4xx/5xx) döndürüyor ya da açılmıyor",
     "sitemap_olu_adres": "Sitemap'te hata kodu (4xx/5xx) döndüren bir adres listeleniyor",
@@ -283,6 +284,7 @@ DUZELTME = {
     "url_buyuk_harf": "Adresleri küçük harfle yayınlayın; büyük harfli adresi 301 ile küçük harfliye yönlendirip bağlantıları güncelleyin.",
     "yumusak_404": "Bulunamayan sayfalar için sunucu 404 (kalıcı olarak kaldırıldıysa 410) durum kodu döndürmeli.",
     "sitemap_yonlendirme": "Sitemap'te yönlendirmenin son adresini listeleyin.",
+    "sitemap_farkli_alan": "Site haritasını geçerli alan adıyla yeniden üretin; eklentinin ya da sunucunun site adresi ayarını denetleyin.",
     "canonical_kirik": "Canonical'ı çalışan asıl adrese (genellikle sayfanın kendisine) çevirin.",
     "sitemap_olu_adres": "Hata kodu döndüren adresi sitemap'ten çıkarın.",
     "blank_noopener_yok": "target=\"_blank\" olan dış bağlantılara rel=\"noopener\" (ya da noreferrer) ekleyin.",
@@ -918,6 +920,7 @@ SORUN_TANIMI = {
     "derin_sayfa": ("teknik", "derin", "dusuk", "tarama"),
     "hreflang_donus_yok": ("teknik", "hreflang_donus", "dusuk", "tarama"),
     "sitemap_yonlendirme": ("teknik", "sitemap_yon", "dusuk", "tarama"),
+    "sitemap_farkli_alan": ("teknik", "sitemap_alan", "orta", "tarama"),
     "sitemap_olu_adres": ("teknik", "sitemap_olu", "orta", "tarama"),
     # --- SEO kural listesine gore eklenen denetimler ---
     "canonical_kirik": ("teknik", "canonical_hedef", "orta", "site"),
@@ -947,7 +950,7 @@ KATEGORILER = ("icerik", "teknik", "guvenlik", "performans")
 # girmez, kayda tekrar_bulgulari olarak yazilir ve ilgili sayfanin puanina eklenir (puanlama.TARAMA_CIDDIYETI)
 TARAMA_GENELI_KODLARI = ("title_tekrar", "meta_tekrar", "h1_tekrar", "icerik_tekrar", "icerik_benzer",
                          "yetim_sayfa", "derin_sayfa", "hreflang_donus_yok", "sitemap_yonlendirme",
-                         "sitemap_olu_adres")
+                         "sitemap_olu_adres", "sitemap_farkli_alan")
 
 
 def _grup(kod):

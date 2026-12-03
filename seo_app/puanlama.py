@@ -35,7 +35,7 @@ TARAMA_CIDDIYETI = {
     "title_tekrar": "orta", "meta_tekrar": "dusuk", "h1_tekrar": "dusuk",
     "icerik_tekrar": "orta", "icerik_benzer": "orta",   # kopya icerik ceza degil (SEO Baslangic Rehberi)
     "yetim_sayfa": "orta", "derin_sayfa": "dusuk", "hreflang_donus_yok": "dusuk", "sitemap_yonlendirme": "dusuk",
-    "sitemap_olu_adres": "orta",
+    "sitemap_olu_adres": "orta", "sitemap_farkli_alan": "orta",
 }
 
 # Kritik sorunlarda puanin ust siniri: bu sorun varken sayfa diger acilardan kusursuz olsa da bu degeri gecemez

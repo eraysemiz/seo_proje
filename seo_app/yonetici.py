@@ -218,6 +218,7 @@ def tara_ve_planla(hedefler, kok, temel_url, ayarlar, ogretme_klasoru, sonuc_kok
     tarama_ayarlari = {**ayarlar, "yalnizca_denetim": True, "model": None}
     if wordpress:
         tarama_ayarlari["wp_etkin_yoklama"] = False
+        tarama_ayarlari["wp_seo_eklentisi"] = adaptor.seo_eklentisi()
     rapor = topluca_analiz(hedefler, tarama_ayarlari, ogretme_klasoru, sonuc_kok, alt_yol=zaman, gunluk=yaz,
                            **(tarama_kancalari or {}))
     klasor = _site_klasoru(hedefler, sonuc_kok) / zaman

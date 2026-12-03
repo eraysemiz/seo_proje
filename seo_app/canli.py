@@ -468,7 +468,7 @@ def http_yonlendirme(site_koku, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI):
 
 
 # --------------------------------------------------------------- ana denetim
-def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, wp_yoklama=False):
+def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, wp_yoklama=False, wp_seo=None):
     """Indirilmis bir sayfa icin site katmani denetimlerini calistirir.
     (sorunlar, bilgi) dondurur; sorunlarin tamami katman='site' etiketlidir.
     wp_yoklama=True (yonetici modu) WordPress kullanici adi ve xmlrpc yoklamalarini da yapar."""
@@ -572,7 +572,7 @@ def canli_denetim(getirme, zaman_asimi=VARSAYILAN_ZAMAN_ASIMI, wp_yoklama=False)
     sitemapte = (url_anahtari(son_url) in sitemap["adresler"]) if sitemap.get("adresler") else None
 
     # --- WordPress (yalnizca WordPress izi varsa)
-    for kod, c, a in wp_denetim.wp_denetimi(html, site_koku, wp_yoklama):
+    for kod, c, a in wp_denetim.wp_denetimi(html, site_koku, wp_yoklama, seo_eklentisi=wp_seo):
         add(kod, c, a)
 
     # --- hiz ve boyut

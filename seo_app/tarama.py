@@ -97,18 +97,24 @@ def baglanti_bulgulari(rapor, sitemap_adresleri=(), site_modu=True):
         # listelemesi gerekir (sitemap_yonlendirme). Son adres baglanti aliyorsa sayfa da yetim degildir.
         yonlenen = {url_anahtari(k["ad"]): k["site_url"] for k in gecerli
                     if k.get("site_url") and url_anahtari(k["site_url"]) != url_anahtari(k["ad"])}
-        yetimler, yonlendirmeler = [], []
+        yetimler, yonlendirmeler, farkli_alan = [], [], []
+        taranan_hostlar = [urlparse(x).hostname for k in gecerli for x in (k.get("ad"), k.get("site_url")) if x]
         for adres in dict.fromkeys(sitemap_adresleri):
             a = url_anahtari(adres)
             if a in olu:
                 continue                      # hata donen adres yetim degil, sitemap'ten cikmali (sitemap_olu_adres)
-            if a in yonlenen:
+            if taranan_hostlar and not any(ayni_site(urlparse(adres).hostname, h) for h in taranan_hostlar):
+                farkli_alan.append(adres)     # baska alan adi bu sitenin sayfa grafiginde olculemez
+            elif a in yonlenen:
                 yonlendirmeler.append(adres)
             elif a not in baglanti_alan and a not in baslangic:
                 yetimler.append(adres)
         if yetimler:
             bulgular.append(_grup("yetim_sayfa", f"{len(yetimler)} sitemap adresi, {len(gecerli)} taranan sayfaya göre",
                                   yetimler[:500]))
+        if farkli_alan:
+            bulgular.append(_grup("sitemap_farkli_alan", f"{len(farkli_alan)} sitemap adresi başka alan adında",
+                                  farkli_alan[:500]))
         if yonlendirmeler:
             bulgular.append(_grup("sitemap_yonlendirme", f"{len(yonlendirmeler)} sitemap adresi yönlendiriliyor",
                                   yonlendirmeler[:500]))

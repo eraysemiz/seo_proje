@@ -87,7 +87,7 @@ BILGI_ALANI_SORUN = {
     "hreflang": ("hreflang_gecersiz", "hreflang_x_default_yok", "hreflang_kendine_referans_yok", "hreflang_donus_yok"),
     "yonlendirme": ("meta_refresh", "js_yonlendirme", "uzun_yonlendirme_zinciri", "yonlendirme_dongusu",
                     "cok_fazla_yonlendirme", "gecersiz_yonlendirme", "gecici_yonlendirme", "yumusak_404",
-                    "sitemap_yonlendirme", "ic_link_yonlendirme"),
+                    "sitemap_yonlendirme", "sitemap_farkli_alan", "ic_link_yonlendirme"),
     "javascript": ("js_bagimli_icerik", "js_yonlendirme", "render_engelleyen_kaynak"),
     "gorsel": ("gorsel_boyut_yok", "gorsel_eski_format", "gorsel_lazy_yok", "ilk_gorsel_lazy", "gorsel_buyuk",
                "kirik_gorsel"),

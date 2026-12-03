@@ -67,6 +67,7 @@ VARSAYILAN_AYARLAR = {
     "js_render": False,           # sayfa kurulu Chrome/Edge ile render edilip oyle denetlensin
     "ssl_zorunlu": False,         # sertifika dogrulanamazsa dogrulamasiz yeniden denenmesin
     "wp_etkin_yoklama": False,    # yonetici modu: WordPress kullanici adi / xmlrpc yoklamalari (yalnizca GET)
+    "wp_seo_eklentisi": None,     # yonetici modu: REST alanlarindan taninan SEO eklentisi (HTML'de izi olmayabilir)
     "oto_uygula": False,          # yonetici modu: True ise guven esigini gecen duzeltmeler onaysiz uygulanir
     "oto_esik": 0.8,              # yonetici modu: otomatik uygulama acikken onaysiz uygulanacaklarin guven esigi (guven.py)
 }
@@ -230,7 +231,8 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
                       "sure_toplam_sn": round(time.time() - t_basla, 2)})
         if getirme.get("hata_turu") in ("yonlendirme_dongusu", "cok_fazla_yonlendirme"):
             # dongu bir erisim hatasi degil, sitenin yapilandirma sorunudur; raporda kodu ve zinciriyle gorunur
-            kayit["sorunlar"] = canli.canli_denetim(getirme, a["zaman_asimi"], wp_yoklama=a.get("wp_etkin_yoklama", False))[0]
+            kayit["sorunlar"] = canli.canli_denetim(getirme, a["zaman_asimi"], wp_yoklama=a.get("wp_etkin_yoklama", False),
+                                                    wp_seo=a.get("wp_seo_eklentisi"))[0]
             kayit["site_bilgi"] = {"yonlendirme_zinciri": getirme.get("yonlendirme_zinciri")}
         yaz("HATA: " + str(getirme.get("hata")))
         return kayit
@@ -239,7 +241,8 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
     if canli.kok(son) != canli.kok(url) and _robots_engelli(son):
         return _atla(son)
     html = getirme["html"]
-    site_sorunlari, site_bilgi = canli.canli_denetim(getirme, a["zaman_asimi"], wp_yoklama=a.get("wp_etkin_yoklama", False))
+    site_sorunlari, site_bilgi = canli.canli_denetim(getirme, a["zaman_asimi"], wp_yoklama=a.get("wp_etkin_yoklama", False),
+                                                     wp_seo=a.get("wp_seo_eklentisi"))
     kayit["site_bilgi"] = site_bilgi
     kayit["durum_kodu"] = getirme.get("durum_kodu")
     site_url = son                                    # canonical ve karisik icerik denetimi icin
@@ -570,7 +573,7 @@ def topluca_analiz(hedefler, ayarlar, ogretme_klasoru, sonuc_koku, alt_yol=None,
         bulgular_hazir(bulgular)
     for klasor, kayitlar in site_kayitlari.items():
         adlar = {k.get("ad") for k in kayitlar}
-        site_bulgulari = [g for g in bulgular if adlar & set(g["sayfalar"]) or
+        site_bulgulari = [g for g in bulgular if adlar & set(g["sayfalar"]) or g["sorun"] == "sitemap_farkli_alan" or
                           (g["sorun"] == "yetim_sayfa" and any(site_adi(x) == klasor.parent.name for x in g["sayfalar"]))]
         ozet = site_ozeti(kayitlar, site_bulgulari)
         _json_yaz(klasor / "site_geneli.json", site_bulgulari)

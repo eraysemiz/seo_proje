@@ -533,6 +533,20 @@ class WordPressAdaptoru(SiteAdaptoru):
     def icerik_yazabilir_mi(self):
         return bool((self._ben().json().get("capabilities") or {}).get("unfiltered_html"))
 
+    def seo_eklentisi(self):
+        """HTML'de izi olmayan Jetpack SEO Tools: iki meta alanini REST'e yalnizca modul etkinken kaydeder.
+        Taninamazsa None; okuma hatasi taramayi durdurmaz, bulgu eskisi gibi raporlanir."""
+        for tur in ("pages", "posts"):
+            try:
+                liste = self._istek("GET", self._url(tur), params={"context": "edit", "per_page": 1}).json()
+            except WordPressHatasi:
+                continue
+            for nesne in liste if isinstance(liste, list) else []:
+                meta = nesne.get("meta") if isinstance(nesne, dict) else None
+                if isinstance(meta, dict) and {"jetpack_seo_html_title", "advanced_seo_description"} <= meta.keys():
+                    return "Jetpack SEO Tools"
+        return None
+
     def seo_alanlari(self, tur, kimlik):
         meta = self.nesne(tur, kimlik).get("meta") or {}
         sonuc = {"title": None, "meta_description": None}

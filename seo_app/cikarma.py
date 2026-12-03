@@ -4,7 +4,7 @@ import os
 import re
 import zlib
 from collections import Counter
-from urllib.parse import unquote, urldefrag, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urldefrag, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
@@ -352,6 +352,12 @@ GENEL_BAGLANTI_METINLERI = {
 ESKI_GORSEL = ("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff")
 
 
+def _jetpack_paylasim_mi(a, sorgu):
+    """Jetpack paylas dugmesi (?share=x&nb=1): icerik baglantisi degil, yeni pencerede paylasim eylemidir."""
+    q = parse_qs(sorgu)
+    return "share" in q and ("nb" in q or "jetpack-sharing-button__button" in (a.get("class") or []))
+
+
 def baglantilari_cikar(soup, taban):
     """Sayfadaki <a href> baglantilari: mutlak adres, metin, nofollow, yeni sekme (target=_blank) ve
     noopener/noreferrer bilgisi, ic/dis bilgisi.
@@ -368,6 +374,8 @@ def baglantilari_cikar(soup, taban):
         adres = urldefrag(urljoin(taban, href))[0]
         p = urlparse(adres)
         if p.scheme not in ("http", "https") or not p.hostname:
+            continue
+        if ayni_site(p.hostname, host) and _jetpack_paylasim_mi(a, p.query):
             continue
         metin = a.get_text(" ", strip=True) or " ".join(
             i.get("alt", "").strip() for i in a.find_all("img") if i.get("alt")) or \
