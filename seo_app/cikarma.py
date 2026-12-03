@@ -298,6 +298,56 @@ def _turler(nesne):
     return [str(x) for x in (t if isinstance(t, list) else [t])]
 
 
+URUN_TURLERI = {"Product", "ProductGroup", "ProductModel", "IndividualProduct", "SomeProducts", "Vehicle", "Car"}
+BOZUK_URUN = re.compile(r'"(?:https?://schema\.org/)?Product(?:Group)?"')
+SATIN_ALMA = re.compile(r"\b(?:sepete ekle|sat[ıi]n al|hemen al|add to (?:cart|basket|bag)|buy now)\b", re.I)
+FIYAT = re.compile(r"[₺$€£]\s?\d|\d[\d.,]*\s?(?:[₺€£]|(?:TL|TRY|USD|EUR)\b)")
+SAYFA_CEVRESI = ["nav", "header", "footer", "aside"]
+
+
+def _urun_turu_mu(tur):
+    return re.split(r"[/:]", str(tur).rstrip("/"))[-1] in URUN_TURLERI
+
+
+def _urun_nesnesi_var(veri):
+    """JSON-LD'nin herhangi bir derinliginde urun turunde nesne (ornegin ItemPage.mainEntity)."""
+    if isinstance(veri, list):
+        return any(_urun_nesnesi_var(x) for x in veri)
+    if not isinstance(veri, dict):
+        return False
+    return bool(veri.get("@type")) and any(map(_urun_turu_mu, _turler(veri))) or _urun_nesnesi_var(list(veri.values()))
+
+
+def _tek_urun_sayfasi(soup):
+    """Sayfa tek bir urunu satiyor mu: og:type=product, WooCommerce urun sayfasi ya da sayfa govdesinde
+    tam bir satin alma dugmesi ve bir fiyat. Birden fazla dugme liste sayfasi sayilir."""
+    og = soup.find("meta", attrs={"property": "og:type"})
+    if og and (og.get("content") or "").strip().lower().startswith("product"):
+        return True
+    govde = soup.body
+    if not govde:
+        return False
+    if "single-product" in (govde.get("class") or []):
+        return True
+
+    def satin_alma(t):
+        if t.name not in ("a", "button", "input"):
+            return False
+        if t.name == "input" and (t.get("type") or "").lower() not in ("submit", "button"):
+            return False
+        if "single_add_to_cart_button" in (t.get("class") or []) or t.get("name") == "add-to-cart":
+            return True
+        metin = " ".join((t.get("value", "") if t.name == "input" else t.get_text(" ")).split())
+        return len(metin) <= 40 and bool(SATIN_ALMA.search(metin))
+
+    dugmeler = [t for t in govde.find_all(satin_alma) if not t.find_parent(SAYFA_CEVRESI)]
+    if len(dugmeler) != 1:
+        return False
+    metin = " ".join(s for s in govde.find_all(string=True)
+                     if s.parent.name not in ("script", "style", "template") and not s.find_parent(SAYFA_CEVRESI))
+    return bool(FIYAT.search(metin))
+
+
 def _onerilen_eksikleri(nesne):
     return [t + ": " + a for t in _turler(nesne) for a in SCHEMA_ONERILEN.get(t, ())
             if nesne.get(a) in (None, "", [], {})]
@@ -447,13 +497,18 @@ def yapisal_veri(html, sayfa_url=None, link_basligi=None):
     taban = sayfa_url or ""
     jsonld, jsonld_hata, turler, eksikler, onerilen = 0, 0, [], [], []
     kurumlar, makaleler = [], []
+    urun_semasi = any(_urun_turu_mu(x) for ozellik in ("itemtype", "typeof")
+                      for t in soup.find_all(attrs={ozellik: True}) for x in str(t.get(ozellik)).split())
     for s in soup.find_all("script", attrs={"type": re.compile(r"application/ld\+json", re.I)}):
         jsonld += 1
         try:
             veri = json.loads(s.string or s.get_text() or "")
         except (json.JSONDecodeError, TypeError):
             jsonld_hata += 1
+            # bozuk Product blogu zaten "gecersiz" olarak raporlanir; "yok" diye ikinci kez sayilmaz
+            urun_semasi = urun_semasi or bool(BOZUK_URUN.search(s.string or s.get_text() or ""))
             continue
+        urun_semasi = urun_semasi or _urun_nesnesi_var(veri)
         if isinstance(veri, dict) and not veri.get("@context"):
             eksikler.append("@context")
         for nesne in _schema_nesneleri(veri):
@@ -550,6 +605,7 @@ def yapisal_veri(html, sayfa_url=None, link_basligi=None):
         "baslik_seviyeleri": [int(h.name[1]) for h in basliklar],
         "bos_baslik_sayisi": sum(1 for h in basliklar if h.name != "h1" and not h.get_text(strip=True)),
         "http_kaynak_sayisi": sum(1 for a in kaynak_adresleri if a and a.strip().lower().startswith("http://")),
+        "urun_semasi_eksik": not urun_semasi and _tek_urun_sayfasi(soup),
         "jsonld_sayisi": jsonld,
         "jsonld_hatali": jsonld_hata,
         "schema_turleri": sorted(set(str(t) for t in turler))[:10],

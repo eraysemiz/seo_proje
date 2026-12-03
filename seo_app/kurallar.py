@@ -70,6 +70,7 @@ ACIKLAMA = {
     "viewport_yok": "Mobil uyum için viewport meta etiketi yok",
     "yapisal_veri_yok": "Yapısal veri (schema.org/JSON-LD) yok",
     "yapisal_veri_gecersiz": "JSON-LD yapısal verisi okunamıyor",
+    "urun_semasi_yok": "Ürün sayfasında Product yapısal verisi yok",
     "og_etiketleri_yok": "Open Graph (og:) paylaşım etiketleri yok",
     "twitter_card_yok": "Twitter Card etiketi yok",
     "favicon_yok": "Favicon (site simgesi) tanımlanmamış",
@@ -214,6 +215,7 @@ DUZELTME = {
     "cok_fazla_kaynak": "Betik ve stil dosyalarını birleştirin, kullanılmayanları kaldırın.",
     "viewport_yok": "<head> içine <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> ekleyin.",
     "yapisal_veri_yok": "Sayfa türüne uygun schema.org yapısal verisini JSON-LD olarak ekleyin (Organization, Article, Product…).",
+    "urun_semasi_yok": "Sayfadaki gerçek ürün bilgileriyle (ad, görsel, fiyat, stok) schema.org Product JSON-LD ekleyin.",
     "yapisal_veri_gecersiz": "JSON-LD bloğunu bir JSON doğrulayıcıyla düzeltin (eksik virgül, tırnak).",
     "og_etiketleri_yok": "og:title, og:description, og:image ve og:url etiketlerini ekleyin.",
     "twitter_card_yok": "<meta name=\"twitter:card\" content=\"summary_large_image\"> ekleyin.",
@@ -519,6 +521,9 @@ def ek_html_denetimi(yv: dict, sayfa_url=None) -> list:
         add("yapisal_veri_yok", "dusuk")
     elif yv["jsonld_hatali"]:
         add("yapisal_veri_gecersiz", "dusuk", str(yv["jsonld_hatali"]) + " blok")
+    # hic yapisal veri yoksa genel bulgu yeterlidir
+    if yv.get("urun_semasi_eksik") and (yv["jsonld_sayisi"] or yv["mikroveri"]):
+        add("urun_semasi_yok", "dusuk")
     if yv.get("schema_eksikleri"):
         add("yapisal_veri_eksik_alan", "dusuk", ", ".join(yv["schema_eksikleri"][:4]))
     if not yv["og_etiketleri"]:
@@ -827,6 +832,7 @@ SORUN_TANIMI = {
     "viewport_yok": ("teknik", "viewport", "orta", "sayfa"),
     "yapisal_veri_yok": ("teknik", "yapisal", "dusuk", "sayfa"),
     "yapisal_veri_gecersiz": ("teknik", "yapisal", "dusuk", "sayfa"),
+    "urun_semasi_yok": ("teknik", "yapisal", "dusuk", "sayfa"),
     "schema_kurum_turu_yok": ("teknik", "schema_tur", "dusuk", "sayfa"),
     "og_etiketleri_yok": ("teknik", "og", "dusuk", "sayfa"),
     "twitter_card_yok": ("teknik", "twitter", "dusuk", "sayfa"),
