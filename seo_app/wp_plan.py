@@ -1,5 +1,5 @@
 """WordPress bulgularini acik onay bekleyen REST alan degisikliklerine esler."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import nullcontext
 from functools import cache
 import re
@@ -10,7 +10,7 @@ import requests
 
 from . import duzeltme as dz
 from . import wp_kopru
-from .cikarma import url_anahtari
+from .cikarma import gorsel_yolu, url_anahtari
 from .yazma import ozet_hash
 
 
@@ -19,7 +19,7 @@ _ALAN_KODLARI = {
     "meta_description": (*dz.META_KODLARI, "meta_tekrar"),
     "h1": ("h1_tekrar",),
 }
-_ALT_KODLARI = ("img_alt_eksik", "alt_metni_anlamsiz")
+_ALT_KODLARI = ("img_alt_eksik", "alt_metni_anlamsiz", "alt_metni_tekrar")
 _YAZILABILIR_KODLAR = {*wp_kopru.SAYFA_BULGULARI, *_ALT_KODLARI, *(kod for kodlar in _ALAN_KODLARI.values() for kod in kodlar)}
 _TEKRAR_KODLARI = ("title_tekrar", "meta_tekrar", "h1_tekrar")
 _SEO_BULGUSU = "wp_seo_alanlari_rest_kapali"
@@ -54,7 +54,7 @@ def _sayfa_esle(p, url, kayit):
     except (OSError, ValueError, TypeError, KeyError):
         raise dz.Atla("sayfanın HTML veya WordPress REST yanıtı okunamadı") from None
     kok = f"wp/{tur}/{kimlik}/"
-    return kok, esleme, dz.Sayfa(kok + "title", yanit.text, url, kayit), baglanti
+    return kok, esleme, dz.Sayfa(kok + "title", yanit.text, url, kayit, p.ortak), baglanti
 
 
 def _skaler_oneri(p, s, alan, kodlar, dosya):
@@ -78,12 +78,12 @@ def _skaler_oneri(p, s, alan, kodlar, dosya):
 
 def _gorsel_anahtari(url, oge):
     try:
-        p = urlsplit(urljoin(url, oge.nitelik("src")))
+        adres = urljoin(url, oge.nitelik("src"))
+        if urlsplit(adres).scheme not in ("http", "https"):
+            return None
+        return gorsel_yolu(adres)
     except ValueError:
         return None
-    if p.scheme not in ("http", "https"):
-        return None
-    return (p.netloc.lower(), re.sub(r"-\d+x\d+(?=\.[^./]+$)", "", unquote(p.path)))
 
 
 def _alt_eksik_mi(oge, kod):
@@ -97,19 +97,28 @@ def _alt_onerileri(p, s, kod, dosya, icerik_yazabilir_mi):
         raise dz.Atla("kullanıcının unfiltered_html yetkisi yok; içerik yazılmaz")
     ham = dz.Sayfa(dosya, p.metin(dosya), s.url, s.kayit)
     ham.d, ham.dil = s.d, s.dil
+    if kod == "alt_metni_tekrar":
+        # tekrar ve gorselin kendi metni dogrudan yazilacak ham icerikte aranir
+        dz.yz_alt(p, ham, {"sorun": kod})
+        return
     ham_gorseller = defaultdict(list)
     for oge in dz._gorseller(ham):
         anahtar = _gorsel_anahtari(s.url, oge)
         if anahtar is not None:
             ham_gorseller[anahtar].append(oge)
     secilen = set()
-    for oge in dz._gorseller(s):
-        if not _alt_eksik_mi(oge, kod):
-            continue
-        adaylar = ham_gorseller.get(_gorsel_anahtari(s.url, oge), ())
+    yayindaki_eksik = [oge for oge in dz._gorseller(s) if _alt_eksik_mi(oge, kod)]
+    eksik_sayisi = Counter(_gorsel_anahtari(s.url, oge) for oge in yayindaki_eksik)
+    for oge in yayindaki_eksik:
+        anahtar = _gorsel_anahtari(s.url, oge)
+        adaylar = ham_gorseller.get(anahtar, ())
         if not adaylar:
             p.atla(kod, s.url, "görsel tema ya da eklenti tarafından basılıyor; ham içerikte yok")
             continue
+        if len(adaylar) > 1 and eksik_sayisi[anahtar] == 1:
+            # ayni dosya icerikte birkac kez: yayinda da icerikte de yalnizca biri eksikse hedef bellidir
+            eksikler = [a for a in adaylar if _alt_eksik_mi(a, kod)]
+            adaylar = eksikler if len(eksikler) == 1 else adaylar
         if len(adaylar) != 1:
             p.atla(kod, s.url, "görselin ham içerikteki karşılığı kesin olarak belirlenemedi")
             continue
@@ -121,14 +130,7 @@ def _alt_onerileri(p, s, kod, dosya, icerik_yazabilir_mi):
             p.atla(kod, s.url, "ham içerikteki alt metni sağlam; tema ya da eklenti çıktısını denetleyin")
             continue
         ham.ogeler = [aday]
-        onceki = len(p.degisiklikler)
         dz.yz_alt(p, ham, {"sorun": kod})
-        if len(p.degisiklikler) > onceki:
-            # Aynı içerikte birden fazla görselin doğrulama kaynağı birbirini ezmesin.
-            dog = p.degisiklikler[-1]["duzenleme"]["dogrulama"]
-            eski = dog["kaynak"]
-            dog["kaynak"] = f"{eski}@{aday.bas}"
-            p.kaynak_metinleri[dog["kaynak"]] = p.kaynak_metinleri.pop(eski)
     if not secilen and not any(a["bulgu"] == kod and a["url"] == s.url for a in p.atlanan):
         p.atla(kod, s.url, "taranan alt metni sorunu yayındaki HTML'de doğrulanamadı")
 
@@ -194,6 +196,7 @@ def plan_uret(kayitlar, tarama_bulgulari, adaptor, temel_url, dil="tr", yz=None,
         if oturum is None:
             public.trust_env = False  # .netrc kimlik bilgilerini herkese açık HTML'e gönderme
         p = dz.Plan(adaptor, temel_url, dil, yz, gunluk, public, esik)
+        p.ortak = dz.ortak_bloklar(kayitlar)
         kopru = wp_kopru.degerleri_dogrula(kopru_degerleri or {})
         site_onerildi = wp_kopru.site_onerileri(p, kayitlar, kopru["site"])
         tekrarlar = _bulgular(p, tarama_bulgulari)

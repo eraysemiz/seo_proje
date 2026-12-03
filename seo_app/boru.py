@@ -311,7 +311,8 @@ def analiz_et(kaynak, ayarlar, ogretme_klasoru, cikti_klasoru=None, gunluk=None)
 
     # sayfalar arasi tekrar denetimi (site_geneli) icin ozgun degerler
     kayit.update({"title": d["title"], "meta_description": d["meta_description"], "h1": d["h1"],
-                  "icerik_imzasi": d.get("icerik_imzasi") or [], "icerik_kelime_sayisi": d.get("icerik_kelime_sayisi")})
+                  "icerik_imzasi": d.get("icerik_imzasi") or [], "icerik_kelime_sayisi": d.get("icerik_kelime_sayisi"),
+                  "icerik_bloklari": [] if hata_sayfasi else d.get("icerik_bloklari") or []})
     model_sorunlari = [i for i in temel if i["cozum_yolu"] == "model"]   # modele giden liste
     sayfa_sorunlari = temel + ek + render_sorunlari
     # noindex sayfanin sitemap'te listelenmesi celiskili bir sinyaldir

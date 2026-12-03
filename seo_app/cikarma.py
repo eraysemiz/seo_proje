@@ -1,4 +1,6 @@
 """HTML'den SEO denetimi icin gerekli verilerin cikarilmasi."""
+import copy
+import hashlib
 import json
 import os
 import re
@@ -10,6 +12,12 @@ from bs4 import BeautifulSoup
 
 ALT_LIMIT = 12          # bir sayfada modelden en fazla kac gorsel icin alt metin istenir
 IMZA_BOYUTU = 64        # icerik benzerligi icin saklanan en kucuk parmak izi sayisi (bottom-k MinHash)
+ORTAK_BLOK_SAYFA = 5    # bir blok en az bu kadar sayfada aynen geciyorsa ortak sablon metni sayilir
+ORTAK_BLOK_KARAKTER = 30  # daha kisa bloklar (ara baslik, tek sozcuk) imzalanmaz
+_BLOK_ETIKETLERI = ["p", "li", "h2", "h3", "h4", "dt", "dd", "figcaption", "blockquote", "td", "th"]
+# Jetpack paylasim, begeni ve gorsel gosterici kutulari: sayfanin metni degil, modele verilmez
+_EKLENTI_KUTULARI = (".sharedaddy, .wp-block-jetpack-sharing-buttons, .wp-block-jetpack-like, #likes-other-gravatars, "
+                     ".jp-carousel-overlay, .jp-carousel-info-extra, .jp-carousel-comments-wrapper")
 SERP_GENISLIK = 580     # arama sonucunda kesilmeden gorunen yaklasik baslik genisligi (px, Arial 20 px)
 
 
@@ -200,7 +208,42 @@ def icerik_parcalari(metin, kelime=PARCA_KELIME, kayma=PARCA_KAYMA, en_fazla=PAR
     return [" ".join(w[i:i + kelime]) for i in baslar][:en_fazla]
 
 
-def extract(html: str) -> dict:
+def _blok_imzasi(etiket):
+    metin = " ".join(tr_lower(etiket.get_text(" ", strip=True)).split())
+    return hashlib.sha1(metin.encode("utf-8")).hexdigest()[:16] if len(metin) >= ORTAK_BLOK_KARAKTER else None
+
+
+def ortak_bloklar(kayitlar):
+    """Tarama kayitlarinda en az ORTAK_BLOK_SAYFA farkli adreste gecen blok imzalari (yorum kutusu,
+    paylasim dugmeleri, sabit uyari gibi). Modele ve oneri dogrulamasina sayfa bilgisi diye verilmez."""
+    sayac, gorulen = Counter(), set()
+    for k in kayitlar:
+        adres = k.get("site_url") or k.get("ad")
+        if k.get("hata") or k.get("atlandi") or not adres or url_anahtari(adres) in gorulen:
+            continue
+        gorulen.add(url_anahtari(adres))
+        sayac.update(set(k.get("icerik_bloklari") or ()))
+    return frozenset(imza for imza, n in sayac.items() if n >= ORTAK_BLOK_SAYFA)
+
+
+def _model_kopyasi(icerik, ortak):
+    """(kopya, metni): eklenti kutulari ve ortak bloklari cikarilmis icerik bolgesi. Cikarilacak bir sey
+    yoksa ya da geriye metin kalmiyorsa None."""
+    if not ortak and icerik.select_one(_EKLENTI_KUTULARI) is None:
+        return None
+    kopya = copy.copy(icerik)
+    silinecek = kopya.select(_EKLENTI_KUTULARI)
+    if ortak:
+        silinecek += [e for e in kopya.find_all(_BLOK_ETIKETLERI) if _blok_imzasi(e) in ortak]
+    for e in silinecek:
+        e.extract()
+    metin = re.sub(r"\s+", " ", kopya.get_text(" ", strip=True))
+    return (kopya, metin) if silinecek and metin else None
+
+
+def extract(html: str, ortak=frozenset()) -> dict:
+    """ortak: ortak_bloklar() imzalari. Yalnizca modele giden metni ve dogrulama sozlugunu daraltir;
+    denetim olcutleri (kelime sayisi, benzerlik, yogunluk) sayfanin tamamindan hesaplanir."""
     soup = BeautifulSoup(html, "lxml")
     meta = meta_aciklama_etiketi(soup)
     baslik_etiketi = sayfa_basligi(soup)
@@ -249,9 +292,12 @@ def extract(html: str) -> dict:
     # uzun metnin ara basliklarla bolumlenip bolumlenmedigi (ana icerik bolgesindeki H2/H3 sayisi)
     sonuc["icerik_ara_baslik_sayisi"] = len(icerik.find_all(["h2", "h3"]))
     sonuc["icerik_imzasi"] = icerik_imzasi(icerik_metni)
+    sonuc["icerik_bloklari"] = sorted({i for i in map(_blok_imzasi, icerik.find_all(_BLOK_ETIKETLERI)) if i})
+    kopya = _model_kopyasi(icerik, ortak)
+    model_icerik, model_metni = kopya or (icerik, icerik_metni)
     # sayfa getirme (ogretme.sayfa_getir): model yalnizca kesilmis ozeti gorur, sadakat denetimi ise
     # ana icerigin tamamina bakar; ozette olmayan ilgili bolumler bu parcalardan getirilir
-    sonuc["icerik_parcalari"] = icerik_parcalari(icerik_metni)
+    sonuc["icerik_parcalari"] = icerik_parcalari(model_metni)
     # icerik_ozeti: modele ve bilgi getirme sorgusuna giden ozet (menu/alt bilgi ve baglanti
     # listeleri ayiklanmis icerik bolgesi); bos kalirsa daha genis metne donulur
     sonuc["icerik_kokleri"] = kokler(icerik_metni)          # odak terim denetimi icin (title haric)
@@ -259,14 +305,16 @@ def extract(html: str) -> dict:
     sayac = Counter(w[:5] for w in kelimeler(icerik_metni) if len(w) >= 5)
     sonuc["icerik_kok_sayilari"] = dict(sayac.most_common(40))
     sonuc["kelime_kokleri"] = kokler(" ".join([
-        icerik_metni, sonuc["title"] or "", sonuc["meta_description"] or "", " ".join(sonuc["h1"]),
+        model_metni, sonuc["title"] or "", sonuc["meta_description"] or "", " ".join(sonuc["h1"]),
         sonuc["site_adi"] or ""]))
     sonuc["sayfa_kelimeleri"] = set(kelimeler(" ".join([
         sonuc["title"] or "", sonuc["meta_description"] or "", " ".join(sonuc["h1"]), sonuc["site_adi"] or ""])))
     # kokler hesaplandiktan sonra baglanti listeleri ayiklanir; ozet sayfanin asil metnine odaklanir
-    _baglanti_listelerini_ayikla(icerik)
-    ozet = re.sub(r"\s+", " ", icerik.get_text(" ", strip=True))
-    sonuc["icerik_ozeti"] = (ozet if len(ozet) >= 200 else icerik_metni if len(icerik_metni) >= 200 else text)[:1200]
+    _baglanti_listelerini_ayikla(model_icerik)
+    ozet = re.sub(r"\s+", " ", model_icerik.get_text(" ", strip=True))
+    # model kopyasi kullanildiysa kisa ozette sayfanin tamamina donulmez (cikarilan metin geri gelirdi)
+    genis = model_metni if kopya or len(model_metni) >= 200 else text
+    sonuc["icerik_ozeti"] = (ozet if len(ozet) >= 200 else genis)[:1200]
     return sonuc
 
 
@@ -402,6 +450,45 @@ GENEL_BAGLANTI_METINLERI = {
 ESKI_GORSEL = ("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff")
 
 
+def gorsel_yolu(adres):
+    """Gorsel dosyasinin (alan adi, yol) kimligi: sorgu ve WordPress boyut eki (-300x200) atilir,
+    Jetpack gorsel CDN yazimi (i0.wp.com/<alan>/<yol>) asil alana cevrilir."""
+    p = urlparse(adres)
+    alan, yol = p.netloc.lower(), unquote(p.path)
+    if re.fullmatch(r"i[0-3]\.wp\.com", alan):
+        alan, _, kalan = yol.lstrip("/").partition("/")
+        alan, yol = alan.lower(), "/" + kalan
+    return alan, re.sub(r"-\d+x\d+(?=\.[^./]+$)", "", yol)
+
+
+# gizli menulerde olagan olan sosyal ag adresleri gizli baglanti sayilmaz
+_SOSYAL_ALANLAR = ("facebook.com", "fb.com", "twitter.com", "x.com", "instagram.com", "youtube.com", "youtu.be",
+                   "linkedin.com", "whatsapp.com", "wa.me", "t.me", "telegram.me", "pinterest.com", "tiktok.com",
+                   "threads.net", "bsky.app")
+
+
+def _satir_ici_gizli_mi(a):
+    """Baglanti ya da bir atasi HTML'de acikca gizlenmis mi (satir ici stil ya da hidden niteligi).
+    Gezinme menuleri haric. Sinifla/CSS dosyasiyla gizleme buradan gorulemez; aria-hidden gorunumu
+    degil yalnizca ekran okuyucuyu etkiledigi icin sayilmaz."""
+    gizli = False
+    for t in [a, *a.parents]:
+        if t.name == "nav" or (t.get("role") or "") == "navigation":
+            return False
+        gizli = gizli or (t.has_attr("hidden") and t.get("hidden") != "until-found") or bool(
+            re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)", t.get("style") or "", re.I))
+    return gizli
+
+
+def doctype_var_mi(html):
+    """Belge <!DOCTYPE> ile mi basliyor (once yalnizca bosluk, yorum ya da XML bildirimi olabilir)."""
+    html = html.lstrip("\ufeff")
+    atlanacak, i = re.compile(r"\s+|<!--.*?-->|<\?[^>]*>", re.S), 0
+    while m := atlanacak.match(html, i):
+        i = m.end()
+    return html[i:i + 9].lower() == "<!doctype"
+
+
 def _jetpack_paylasim_mi(a, sorgu):
     """Jetpack paylas dugmesi (?share=x&nb=1): icerik baglantisi degil, yeni pencerede paylasim eylemidir."""
     q = parse_qs(sorgu)
@@ -431,8 +518,12 @@ def baglantilari_cikar(soup, taban):
             i.get("alt", "").strip() for i in a.find_all("img") if i.get("alt")) or \
             (a.get("aria-label") or a.get("title") or "").strip()
         rel = [r.lower() for r in (a.get("rel") or [])]
+        ic = ayni_site(p.hostname, host)
+        sosyal = any(p.hostname == s or p.hostname.endswith("." + s) for s in _SOSYAL_ALANLAR)
         sonuc.append({"adres": adres, "metin": re.sub(r"\s+", " ", metin)[:120],
-                      "nofollow": "nofollow" in rel, "ic": ayni_site(p.hostname, host),
+                      "gizli_dis": not ic and not sosyal and not {"nofollow", "ugc", "sponsored"} & set(rel)
+                      and _satir_ici_gizli_mi(a),
+                      "nofollow": "nofollow" in rel, "ic": ic,
                       "yeni_sekme": (a.get("target") or "").strip().lower() == "_blank",
                       "noopener": bool({"noopener", "noreferrer"} & set(rel))})
     return sonuc
@@ -455,6 +546,8 @@ def _gorsel_ayrintilari(soup, taban):
             "boyut_var": bool(i.get("width") and i.get("height")),
             "uzanti": uzanti,
             "eski_format": uzanti in ESKI_GORSEL and not modern_kaynak,
+            "alt": i.get("alt"),
+            "cercevede": i.find_parent(["header", "nav", "footer"]) is not None,
         })
     return sonuc
 
@@ -639,6 +732,7 @@ def yapisal_veri(html, sayfa_url=None, link_basligi=None):
         "canonicallar": canonicallar,
         "baglantilar": baglantilari_cikar(soup, taban) if taban else [],
         "gorseller": _gorsel_ayrintilari(soup, taban),
+        "doctype": doctype_var_mi(html),
         "dis_kaynak_sayisi": (len(soup.find_all("img")) +
                               len(soup.find_all("script", src=True)) +
                               len(soup.find_all("link", rel=lambda v: v and "stylesheet" in v)) +
