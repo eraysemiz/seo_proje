@@ -70,14 +70,14 @@ BILGI_ALANI_SORUN = {
     "title": ("title_tekrar", "title_h1_uyumsuz", "title_icerikle_uyumsuz"),
     "meta_description": ("meta_tekrar",),
     "h1": ("h1_tekrar", "h1_bos", "h1_birden_fazla", "baslik_atlamasi", "bos_baslik"),
-    "img_alt": ("alt_metni_anlamsiz",),
+    "img_alt": ("alt_metni_anlamsiz", "alt_metni_tekrar"),
     "canonical": ("canonical_yok", "canonical_capraz", "canonical_coklu", "canonical_bos", "canonical_kirik",
                   "canonical_goreli", "icerik_tekrar", "icerik_benzer"),
-    "url": ("url_buyuk_harf", "url_aciklayici_degil"),
+    "url": ("url_buyuk_harf", "url_aciklayici_degil", "url_alt_cizgi"),
     "icerik": ("icerik_az", "anahtar_kelime_doldurma", "icerik_eski", "tarih_bilgisi_yok",
                "uzun_metin_ara_baslik_yok", "js_bagimli_icerik"),
     "baglanti": ("genel_baglanti_metni", "bos_baglanti_metni", "ic_baglanti_yok", "kullanici_baglantisi_isaretsiz",
-                 "kirik_ic_link", "ic_link_yonlendirme"),
+                 "kirik_ic_link", "ic_link_yonlendirme", "gizli_dis_baglanti"),
     "robots_sitemap": ("robots_yok", "robots_tum_siteyi_engelliyor", "robots_sayfayi_engelliyor",
                        "robots_sitemap_bildirilmemis", "robots_kaynak_engelliyor", "robots_bilinmeyen_yonerge",
                        "sitemap_yok", "sayfa_sitemapte_yok", "yetim_sayfa", "derin_sayfa", "noindex", "sayfa_nofollow"),
@@ -90,7 +90,7 @@ BILGI_ALANI_SORUN = {
                     "sitemap_yonlendirme", "sitemap_farkli_alan", "ic_link_yonlendirme"),
     "javascript": ("js_bagimli_icerik", "js_yonlendirme", "render_engelleyen_kaynak"),
     "gorsel": ("gorsel_boyut_yok", "gorsel_eski_format", "gorsel_lazy_yok", "ilk_gorsel_lazy", "gorsel_buyuk",
-               "kirik_gorsel"),
+               "kirik_gorsel", "gorsel_adi_kamera"),
 }
 
 _KB_BELLEK = {}          # bilgi tabani dosyasi -> (degisiklik zamani, parcalar, surum, bm25 dizini)

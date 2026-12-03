@@ -66,7 +66,7 @@ def test_modele_yalnizca_model_sinifi_sorunlar_gider(monkeypatch, tmp_path):
     kayit = boru.analiz_et({"url": "ornek.edu.tr"}, {"model": "sahte"}, str(tmp_path))
     tum = {i["sorun"] for i in kayit["sorunlar"]}
     assert {"canonical_yok", "html_lang_yok", "icerik_az"} <= tum          # sorunlar tespit ediliyor
-    assert set(gonderilen["kodlar"]) == {"title_kisa", "meta_description_yok", "h1_yok"}
+    assert set(gonderilen["kodlar"]) == {"title_kisa", "title_tek_kelime", "meta_description_yok", "h1_yok"}
 
 
 # ---- Gorev 5: uydurma retlerinin girdiye gore etiketlenmesi ve girdi sozlugu

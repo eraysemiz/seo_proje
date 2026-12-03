@@ -370,7 +370,7 @@ def test_metin_ve_gorsel_cozum_orani_ayri(monkeypatch, tmp_path):
                "yeni_deger": "Bolum gorseli"} for i in range(12)]
     sahte_model(monkeypatch, fixes)
     kayit = boru.analiz_et({"url": "ornek.edu.tr"}, {"model": "sahte"}, str(tmp_path))
-    assert set(kayit["modelle_cozulebilir"]) == {"title_kisa", "img_alt_eksik"}
+    assert set(kayit["modelle_cozulebilir"]) == {"title_kisa", "title_tek_kelime", "img_alt_eksik"}
     assert kayit["gorsel_siniri_asildi"] is True
     assert kayit["metin_cozum_orani"] == 1.0
     assert kayit["gorsel_cozum_orani"] == 0.0

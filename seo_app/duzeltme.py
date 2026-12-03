@@ -23,7 +23,8 @@ import requests
 from . import guven as gv
 from . import html_konum as hk
 from . import kategoriler as kat
-from .cikarma import KULLANICI_ALANI, anlamsiz_alt_mi, extract, imza_benzerligi, url_anahtari
+from .cikarma import (KULLANICI_ALANI, anlamsiz_alt_mi, extract, gorsel_yolu, imza_benzerligi, kelimeler,
+                      ortak_bloklar, tr_lower, url_anahtari)
 from .kurallar import TARAMA_GENELI_KODLARI as TARAMA_GENELI
 from .kurallar import hreflang_gecerli_mi
 from .yazma import YolGuvenligiHatasi, ozet_hash
@@ -112,10 +113,10 @@ def gorsel_boyutu(veri, ad=""):
 
 # ------------------------------------------------------------------ plan baglami
 class Sayfa:
-    def __init__(self, dosya, metin, url, kayit):
+    def __init__(self, dosya, metin, url, kayit, ortak=frozenset()):
         self.dosya, self.metin, self.url, self.kayit = dosya, metin, url, kayit or {}
         self.ogeler = hk.tara(metin)
-        self.d = extract(metin)
+        self.d = extract(metin, ortak)
         html_ogesi = hk.ilk(self.ogeler, "html")
         self.dil = ((html_ogesi.nitelik("lang") if html_ogesi else None) or "").strip()
 
@@ -133,6 +134,7 @@ class Plan:
         self.yaz = gunluk or (lambda m: None)
         self.dosyalar = set(adaptor.listele())
         self.metinler, self.sayfalar = {}, {}
+        self.ortak = frozenset()        # bircok sayfada aynen tekrarlanan bloklar (cikarma.ortak_bloklar)
         self.degisiklikler, self.elle, self.atlanan, self.ek_bulgular = [], [], [], []
         self.kaynak_metinleri = {}
         self.kaynak_hatalari = {}       # kaynak anahtari -> bilgi tabani okunamadiysa nedeni
@@ -149,7 +151,8 @@ class Plan:
 
     def sayfa(self, dosya, url=None, kayit=None):
         if dosya not in self.sayfalar:
-            self.sayfalar[dosya] = Sayfa(dosya, self.metin(dosya), url or dosyadan_url(dosya, self.temel_url), kayit)
+            self.sayfalar[dosya] = Sayfa(dosya, self.metin(dosya), url or dosyadan_url(dosya, self.temel_url), kayit,
+                                         self.ortak)
         return self.sayfalar[dosya]
 
     def url_dosya(self, url):
@@ -908,34 +911,114 @@ def yz_h1(p, s, kodlar, digerleri=()):
            deneme=deneme)
 
 
+def _ust_etiketler(o):
+    while o.ust is not None:
+        o = o.ust
+        yield o
+
+
+def _alt_anahtari(alt):
+    return tr_lower(" ".join((alt or "").split()))
+
+
+def _kendi_metni(s, o, gorseller):
+    """Yalnizca bu gorseli saran en yakin ogenin metni (altyazi, urun karti...). Metne ulasmadan
+    baska bir gorseli de saran oge gelirse gorselin kendine ait metni yoktur."""
+    for u in _ust_etiketler(o):
+        if u.etiket in ("html", "body"):
+            break
+        if u.kap_bas is None:
+            continue
+        if any(g is not o and u.bas_son <= g.bas < u.kap_bas for g in gorseller):
+            break
+        ic = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1\s*>|<!--.*?-->|<[^>]+>", " ", hk.ic_metin(s.metin, u))
+        metin = " ".join(html.unescape(ic).split())
+        if metin:
+            return metin[:300]
+    return ""
+
+
+def _tekrar_hedefleri(p, s):
+    """Farkli dosyalarda ayni alt metni kullanilan gorsellerden, grubun her uyesinin kendine ait ve
+    digerlerinde (ve ortak alt metninde) gecmeyen bir sozcuk tasiyan metni olanlar: [(oge, metin)].
+    Model gorseli goremedigi icin boyle bir metin yoksa ayirt edici alt metni ancak uydurulabilir."""
+    gorseller = [o for o in _gorseller(s) if all(u.etiket != "noscript" for u in _ust_etiketler(o))]
+    gruplar = {}
+    for o in gorseller:
+        alt = o.nitelik("alt")
+        if (alt or "").strip() and not anlamsiz_alt_mi(alt, o.nitelik("src")) and \
+                all(u.etiket not in ("header", "nav", "footer") for u in _ust_etiketler(o)):
+            gruplar.setdefault(_alt_anahtari(alt), {}).setdefault(gorsel_yolu(urljoin(s.url, o.nitelik("src"))), o)
+    tekrarlar = [(alt, list(g.values())) for alt, g in gruplar.items() if len(g) > 1]
+    if not tekrarlar:
+        raise Atla("ham içerikte tekrarlanan alt metni yok; tema ya da eklenti basıyor olabilir")
+    hedefler, belirsiz = [], 0
+    for alt, ogeler in tekrarlar:
+        metinler = [_kendi_metni(s, o, gorseller) for o in ogeler]
+        # slayt sayaci, fiyat gibi sayilar ve cok kisa parcalar gorseli anlatmaz
+        sozcukler = [{w for w in kelimeler(m) if len(w) >= 3 and not any(c.isdigit() for c in w)} for m in metinler]
+        if all(sozcukler[i] - set(kelimeler(alt)).union(*sozcukler[:i], *sozcukler[i + 1:])
+               for i in range(len(ogeler))):
+            hedefler += zip(ogeler, metinler)
+        else:
+            belirsiz += 1
+    if belirsiz:
+        p.atla("alt_metni_tekrar", s.url, f"{belirsiz} grupta görsellerin kendine ait ayırt edici metni (altyazı ya da "
+               "yakın metin) yok; model görseli görmediği için öneri üretilmedi")
+    return hedefler
+
+
 def yz_alt(p, s, b):
-    """Eksik alt metnini ekler (img_alt_eksik) ya da dosya adi/genel sozcuk olan alt metnini
-    degistirir (alt_metni_anlamsiz)."""
+    """Eksik alt metnini ekler (img_alt_eksik), dosya adi/genel sozcuk olan alt metnini
+    (alt_metni_anlamsiz) ya da baska gorsellerde tekrarlanan alt metnini (alt_metni_tekrar) degistirir."""
     _model_yok(p)
     kod = b["sorun"]
-    if kod == "alt_metni_anlamsiz":
+    kendi = {}
+    if kod == "alt_metni_tekrar":
+        kendi = dict(_tekrar_hedefleri(p, s))
+        eksikler = sorted(kendi, key=lambda o: o.bas)
+    elif kod == "alt_metni_anlamsiz":
         eksikler = [o for o in _gorseller(s) if anlamsiz_alt_mi(o.nitelik("alt"), o.nitelik("src"))]
+        if not eksikler:
+            raise Atla("anlamsız alt metinli görsel bulunamadı")
     else:
         eksikler = [o for o in _gorseller(s) if o.nitelik("alt") is None]
-    if not eksikler:
-        raise Atla("alt metni eksik görsel bulunamadı" if kod == "img_alt_eksik" else "anlamsız alt metinli görsel bulunamadı")
+        if not eksikler:
+            raise Atla("alt metni eksik görsel bulunamadı")
+    kullanilan = {_alt_anahtari(o.nitelik("alt")) for o in _gorseller(s)}
     for o in eksikler:
         oncesi = re.sub(r"<[^>]+>", " ", s.metin[max(0, o.bas - 600):o.bas])
         sonrasi = re.sub(r"<[^>]+>", " ", s.metin[o.bas_son:o.bas_son + 400])
         baglam = " ".join((oncesi.split()[-40:] + ["[GÖRSEL]"] + sonrasi.split()[:30]))
         ek = {"gorsel_dosya_adi": Path(urlsplit(o.nitelik("src")).path).name, "gorsel_cevresindeki_metin": baglam}
-        if kod == "alt_metni_anlamsiz":
+        if kod != "img_alt_eksik":
             ek["mevcut_alt"] = o.nitelik("alt")
+        talimat = "Yalnızca dosya adından ve görselin çevresindeki metinden anlaşılanı yaz."
+        if kod == "alt_metni_anlamsiz":
+            talimat += " Mevcut alt metni (dosya adı ya da genel sözcük) tekrar etme."
+        elif kod == "alt_metni_tekrar":
+            ek["gorselin_kendi_metni"] = baglam = kendi[o]
+            del ek["gorsel_cevresindeki_metin"]       # komsu gorsellerin metni karismasin
+            talimat = ("Mevcut alt metni başka görsellerde de kullanılmış. Bu görseli diğerlerinden ayıran bilgiyi "
+                       "yalnızca gorselin_kendi_metni alanından al; renk, açı ya da görünüm tahmin etme.")
         try:
             deger, cevap, kaynak, dog, yer, deneme = _model_metni(
                 p, s, "img_alt", [kod],
-                metin_gorevi("img_alt", "Yalnızca dosya adından ve görselin çevresindeki metinden anlaşılanı yaz."
-                             + (" Mevcut alt metni (dosya adı ya da genel sözcük) tekrar etme." if "mevcut_alt" in ek else "")),
+                metin_gorevi("img_alt", talimat),
                 ek_veri=ek, kaynak_ek=baglam + " " + ek["gorsel_dosya_adi"].replace("-", " "))
         except Atla as e:
             p.atla(kod, s.url, str(e))
             continue
-        n = hk.nitelik_konumlari(o).get("alt") if kod == "alt_metni_anlamsiz" else None
+        if kod == "alt_metni_tekrar":
+            if _alt_anahtari(deger) in kullanilan:
+                p.atla(kod, s.url, "model ayırt edici bir alt metni üretemedi (sayfadaki başka bir alt metniyle aynı)")
+                continue
+            kullanilan.add(_alt_anahtari(deger))
+        # ayni dosyada birden fazla gorselin dogrulama kaynagi birbirini ezmesin
+        eski_kaynak, kaynak = kaynak, f"{kaynak}@{o.bas}"
+        p.kaynak_metinleri[kaynak] = p.kaynak_metinleri.pop(eski_kaynak)
+        p.kaynak_hatalari[kaynak] = p.kaynak_hatalari.pop(eski_kaynak, "")
+        n = hk.nitelik_konumlari(o).get("alt") if kod != "img_alt_eksik" else None
         if n:
             # mevcut alt degeri tirnak icinde degistirilir; nitelik ve diger nitelikler yerinde kalir.
             # tirnaksiz yazilmis deger (alt=resim) tirnaga alinir
@@ -950,9 +1033,15 @@ def yz_alt(p, s, b):
             duz = {"parca": 0, "onek": ' alt="', "sonek": '"', "kacis": "nitelik", "alan": "img_alt",
                    "dogrulama": {"tur": "metin", "kaynak": kaynak, "dil": s.dil or p.dil}, "deger": deger}
             eski = o.ham
-        p.ekle(kod, s.dosya, [parca], eski, deger,
-               cevap["gerekce"], "model", url=s.url, duzenleme=duz, kaynaklar=cevap["kaynaklar"], yer_tutucu=yer,
-               dogrulama=dog, deneme=deneme)
+        degisiyor = kod == "alt_metni_tekrar"
+        d = p.ekle(kod, s.dosya, [parca], eski, deger,
+                   cevap["gerekce"], "model", url=s.url, duzenleme=duz, kaynaklar=cevap["kaynaklar"], yer_tutucu=yer,
+                   dogrulama=dog, deneme=deneme, risk="yuksek" if degisiyor else None,
+                   etki="Anlamlı bir alt metni değiştirilir. Model görseli görmez; görsele bakarak onaylayın."
+                   if degisiyor else None)
+        if degisiyor:
+            d["zorunlu_onay"] = d.get("zorunlu_onay") or "mevcut alt metni değişiyor; görsele bakılarak onaylanmalı"
+            d["onay_turu"] = "tekil"
 
 
 def paragraf_html(deger):
@@ -1314,9 +1403,9 @@ SAYFA_URETICI = {
     "canonical_kirik": yz_canonical, "blank_noopener_yok": kural_noopener,
     "schema_kurum_logo_yok": kural_kurum_logo, "schema_sosyal_profil_yok": kural_sosyal_profil,
     "breadcrumb_yok": kural_breadcrumb, "robots_kaynak_engelliyor": yz_robots_kaynak,
-    "alt_metni_anlamsiz": yz_alt, "kullanici_baglantisi_isaretsiz": kural_kullanici_baglantisi,
+    "alt_metni_anlamsiz": yz_alt, "alt_metni_tekrar": yz_alt, "kullanici_baglantisi_isaretsiz": kural_kullanici_baglantisi,
 }
-TITLE_KODLARI = ("title_yok", "title_kisa", "title_uzun", "title_genis", "title_h1_uyumsuz", "title_icerikle_uyumsuz")
+TITLE_KODLARI = ("title_yok", "title_kisa", "title_uzun", "title_genis", "title_tek_kelime", "title_h1_uyumsuz", "title_icerikle_uyumsuz")
 META_KODLARI = ("meta_description_yok", "meta_description_kisa", "meta_description_uzun")
 H1_KODLARI = ("h1_yok",)
 ATLAMA_NEDENI = {
@@ -1333,6 +1422,7 @@ def plan_uret(kayitlar, tarama_bulgulari, adaptor, temel_url, dil="tr", yz=None,
     uygulama acikken (ayarlar: oto_uygula, varsayilan kapali) onaysiz yazilir; kapaliyken yonetici.tara_ve_planla
     isareti kaldirir ve her degisiklik onay bekler."""
     p = Plan(adaptor, temel_url, dil, yz, gunluk, oturum, esik)
+    p.ortak = ortak_bloklar(kayitlar)
     yaz = p.yaz
     kayitlar_url = {}
     for k in kayitlar:

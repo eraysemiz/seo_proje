@@ -12,15 +12,15 @@ from datetime import date
 from urllib.parse import parse_qsl, unquote, urljoin, urlparse
 
 from . import puanlama
-from .cikarma import (GENEL_BAGLANTI_METINLERI, GENEL_KOKLER, SERP_GENISLIK, baslik_piksel, imza_benzerligi,
-                      kokler, tr_lower, url_anahtari)
+from .cikarma import (GENEL_BAGLANTI_METINLERI, GENEL_KOKLER, SERP_GENISLIK, anlamsiz_alt_mi, baslik_piksel,
+                      gorsel_yolu, imza_benzerligi, kokler, tr_lower, url_anahtari)
 
 # modelin degistirmesine izin verilen alanlar
 IZINLI_ALANLAR = ("title", "meta_description", "h1", "img_alt")
 # modelsiz, belirli (deterministik) olarak duzeltilebilen sorunlar
 KURAL_SORUNLARI = ("canonical_yok", "html_lang_yok", "h1_birden_fazla", "viewport_yok", "og_etiketleri_yok")
 # her alan hangi kural sorunlariyla iliskili (gereksiz degisikligi yakalamak icin)
-ALAN_SORUN = {"title": ("title_yok", "title_kisa", "title_uzun", "title_genis"),
+ALAN_SORUN = {"title": ("title_yok", "title_kisa", "title_uzun", "title_genis", "title_tek_kelime"),
               "meta_description": ("meta_description_yok", "meta_description_kisa", "meta_description_uzun"),
               "h1": ("h1_yok",), "img_alt": ("img_alt_eksik", "alt_metni_anlamsiz")}
 
@@ -143,6 +143,12 @@ ACIKLAMA = {
     "charset_yok": "Sayfada <meta charset> karakter kodlaması bildirimi yok",
     "render_engelleyen_kaynak": "<head> içindeki betikler async/defer olmadan yükleniyor (sayfanın görüntülenmesini geciktirir)",
     "url_buyuk_harf": "Adreste büyük harf var (aynı sayfa farklı yazımlarla ayrı adres sayılabilir)",
+    "url_alt_cizgi": "Adreste alt çizgi var (kelimeleri ayırmak için tire önerilir)",
+    "doctype_yok": "Belgede <!DOCTYPE> bildirimi yok",
+    "gizli_dis_baglanti": "Sayfada gizlenmiş (görünmeyen) dış bağlantı var",
+    "alt_metni_tekrar": "Farklı görsellerde aynı alt metni kullanılmış",
+    "gorsel_adi_kamera": "Görsel dosya adı kamera ya da ekran görüntüsü adı (konuyu anlatmıyor)",
+    "title_tek_kelime": "Sayfa başlığı tek kelimeden oluşuyor",
     "yumusak_404": "Hata sayfası 200 durum koduyla dönüyor (yumuşak 404)",
     "sitemap_yonlendirme": "Sitemap'te yönlendirilen bir adres listeleniyor",
     "sitemap_farkli_alan": "Sitemap başka bir alan adındaki adresleri listeliyor",
@@ -282,6 +288,12 @@ DUZELTME = {
     "charset_yok": "<head>'in başına <meta charset=\"utf-8\"> ekleyin.",
     "render_engelleyen_kaynak": "Head'deki betiklere defer (çalışma sırası önemliyse) ya da async ekleyin; kritik olmayanları sayfa sonuna taşıyın.",
     "url_buyuk_harf": "Adresleri küçük harfle yayınlayın; büyük harfli adresi 301 ile küçük harfliye yönlendirip bağlantıları güncelleyin.",
+    "url_alt_cizgi": "Yeni adreslerde kelimeleri tireyle ayırın; yayındaki adresi değiştirirseniz eskisini 301 ile yönlendirip bağlantıları güncelleyin.",
+    "doctype_yok": "Belgenin ilk satırına <!DOCTYPE html> ekleyin (tema ya da şablon dosyasında).",
+    "gizli_dis_baglanti": "Bağlantıyı siz eklemediyseniz site ele geçirilmiş olabilir: tema, eklenti ve içeriği inceleyin, parolaları yenileyin. Sizinse görünür yapın ya da kaldırın.",
+    "alt_metni_tekrar": "Her görselin alt metninde o görseli diğerlerinden ayıran şeyi anlatın.",
+    "gorsel_adi_kamera": "Yeni yüklemelerde dosyaya konuyu anlatan, tireli bir ad verin; yayındaki dosyayı yeniden adlandırırsanız bağlantıları güncelleyin.",
+    "title_tek_kelime": "Başlığı sayfanın konusunu anlatan birkaç kelimeye ve site adıyla 30-60 karaktere tamamlayın.",
     "yumusak_404": "Bulunamayan sayfalar için sunucu 404 (kalıcı olarak kaldırıldıysa 410) durum kodu döndürmeli.",
     "sitemap_yonlendirme": "Sitemap'te yönlendirmenin son adresini listeleyin.",
     "sitemap_farkli_alan": "Site haritasını geçerli alan adıyla yeniden üretin; eklentinin ya da sunucunun site adresi ayarını denetleyin.",
@@ -342,6 +354,13 @@ def cozum_yolu(kod: str) -> str:
     return "elle"
 
 
+def _tek_kelime_mi(baslik):
+    """Basliktaki tek anlamli parca mi (ayraclar sayilmaz). Kelimeleri bosluksuz yazan diller haric."""
+    if re.search("[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff]", baslik):
+        return False
+    return sum(1 for p in baslik.split() if any(c.isalnum() for c in p)) == 1
+
+
 def rule_checks(d: dict) -> list:
     """Sayfa katmani temel denetimi. Modele yalnizca bu listedeki sorunlar gonderilir."""
     issues = []
@@ -353,6 +372,7 @@ def rule_checks(d: dict) -> list:
     elif len(t) < 30: add("title_kisa", "orta", f"{len(t)} karakter")
     elif len(t) > 60: add("title_uzun", "orta", f"{len(t)} karakter")
     elif baslik_piksel(t) > SERP_GENISLIK: add("title_genis", "dusuk", f"yaklaşık {baslik_piksel(t)} px")
+    if t and _tek_kelime_mi(t): add("title_tek_kelime", "dusuk", t[:60])
     m = d["meta_description"]
     if not m: add("meta_description_yok", "yuksek")
     elif len(m) < 70: add("meta_description_kisa", "orta", f"{len(m)} karakter")
@@ -501,6 +521,34 @@ def gorsel_denetimi(gorseller, add):
         add("gorsel_lazy_yok", "dusuk", f"{len(alttakiler)} görsel")
     if g[0]["lazy"]:
         add("ilk_gorsel_lazy", "dusuk", g[0]["src"][:100])
+    _gorsel_adlandirma_denetimi(g, add)
+
+
+# fotograf makinesi, telefon ve ekran goruntusu araclarinin verdigi dosya adlari (uzantisiz)
+_KAMERA_ADI = re.compile(
+    r"(?:img|dsc|dscn|dscf|_dsc|pxl|mvimg|gopr)[-_ ]?\d{4,}(?:[-_ ](?:wa)?\d+)*(?:[-_ ](?:scaled|edited|mp|hdr))*"
+    r"|whatsapp[-_ ]image[-_ ]\d{4}.*|screen[-_ ]?shot[-_ ]\d{4}.*"
+    r"|ekran[-_ ]?(?:görüntüsü|goruntusu|resmi)(?:[-_ ]*\(?\d.*)?", re.I)
+
+
+def _gorsel_adlandirma_denetimi(g, add):
+    """Kamera dosya adlari ve farkli gorsel dosyalarinda tekrarlanan alt metni."""
+    kamera, altlar = {}, {}
+    for x in g:
+        dosya = gorsel_yolu(x["src"])
+        ad = dosya[1].rsplit("/", 1)[-1]
+        if _KAMERA_ADI.fullmatch(ad.rsplit(".", 1)[0]):
+            kamera[dosya] = ad
+        alt = " ".join((x.get("alt") or "").split())
+        # ust/alt bilgideki acik-koyu logo cifti gibi tekrarlar olagan; anlamsiz alt ayri bulgudur
+        if alt and not x.get("cercevede") and not anlamsiz_alt_mi(alt, x["src"]):
+            altlar.setdefault(tr_lower(alt), (alt, set()))[1].add(dosya)
+    if kamera:
+        add("gorsel_adi_kamera", "dusuk", f"{len(kamera)} dosya, ör. {next(iter(kamera.values()))[:80]}")
+    tekrar = [(alt, dosyalar) for alt, dosyalar in altlar.values() if len(dosyalar) > 1]
+    if tekrar:
+        add("alt_metni_tekrar", "dusuk",
+            f"{sum(len(d) for _, d in tekrar)} görsel, ör. alt=\"{tekrar[0][0][:60]}\"")
 
 
 def ek_html_denetimi(yv: dict, sayfa_url=None) -> list:
@@ -551,6 +599,14 @@ def ek_html_denetimi(yv: dict, sayfa_url=None) -> list:
         add("render_engelleyen_kaynak", "orta", f"{len(b)} betik: " + ", ".join(b[:3])[:150])
     if not yv.get("charset_meta", True):
         add("charset_yok", "dusuk")
+    if not yv.get("doctype", True):
+        add("doctype_yok", "dusuk")
+    gizli = [b["adres"] for b in yv.get("baglantilar") or [] if b.get("gizli_dis")]
+    if gizli:
+        add("gizli_dis_baglanti", "orta", f"{len(gizli)} bağlantı, ör. {gizli[0][:100]}")
+    yol = unquote(urlparse(sayfa_url).path) if sayfa_url else ""
+    if "_" in yol and "/wp-content/" not in yol:
+        add("url_alt_cizgi", "dusuk", yol[:120])
     if sayfa_url and re.search(r"[A-Z]", urlparse(sayfa_url).path):
         add("url_buyuk_harf", "dusuk", urlparse(sayfa_url).path[:120])
     if sayfa_url and aciklayici_olmayan_adres(sayfa_url):
@@ -909,6 +965,12 @@ SORUN_TANIMI = {
     "charset_yok": ("teknik", "charset", "dusuk", "sayfa"),
     "render_engelleyen_kaynak": ("performans", "engelleyen", "orta", "sayfa"),
     "url_buyuk_harf": ("teknik", "url_harf", "dusuk", "sayfa"),
+    "url_alt_cizgi": ("teknik", "url_cizgi", "dusuk", "sayfa"),
+    "doctype_yok": ("teknik", "doctype", "dusuk", "sayfa"),
+    "gizli_dis_baglanti": ("teknik", "gizli_baglanti", "orta", "sayfa"),
+    "alt_metni_tekrar": ("icerik", "alt_tekrar", "dusuk", "sayfa"),
+    "gorsel_adi_kamera": ("icerik", "gorsel_adi", "dusuk", "sayfa"),
+    "title_tek_kelime": ("icerik", "title", "dusuk", "sayfa"),
     "yumusak_404": ("teknik", "erisim", "yuksek", "site"),
     # --- tarama geneli (sayfalar arasi); ciddiyetleri puanlama.TARAMA_CIDDIYETI ---
     "title_tekrar": ("icerik", "title_tekrar", "orta", "tarama"),
