@@ -29,6 +29,7 @@ _REST_BAGI = re.compile(r"/wp/v2/(posts|pages)/(\d+)/?$")
 _SEO_ANAHTARLARI = (
     ("_yoast_wpseo_title", "_yoast_wpseo_metadesc"),     # Yoast
     ("rank_math_title", "rank_math_description"),         # RankMath
+    ("jetpack_seo_html_title", "advanced_seo_description"),  # Jetpack SEO Tools
 )
 
 

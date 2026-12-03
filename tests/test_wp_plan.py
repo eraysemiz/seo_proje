@@ -96,6 +96,15 @@ def test_wp_seo_alani_yoksa_elle_ve_site_bulgusu(wordpress):
     assert not plan["degisiklikler"]
 
 
+def test_wp_bos_jetpack_alani_kopru_yerine_kullanilir_ve_tek_tek_onaylanir(wordpress):
+    wordpress.kayit["meta"] = {"jetpack_seo_html_title": "", "advanced_seo_description": ""}
+    plan = _plan(wordpress, "meta_description_kisa")
+    d, = plan["degisiklikler"]
+    assert d["dosya"] == "wp/pages/12/meta/advanced_seo_description"
+    assert d["zorunlu_onay"] and not duzeltme.toplu_onaylanabilir_mi(d)
+    assert not any("/seo-denetim/" in url for _, url, _ in wordpress.sahte.istekler)
+
+
 def test_wp_h1_yuksek_risk_toplu_onaydan_haric(wordpress):
     plan = _plan(wordpress, tarama=[{"sorun": "h1_tekrar", "sayfalar": [SITE + "/diger/", SAYFA]}])
     d, = plan["degisiklikler"]

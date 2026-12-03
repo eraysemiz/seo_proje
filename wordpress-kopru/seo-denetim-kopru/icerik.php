@@ -297,6 +297,19 @@ function icerik_og_kancasi($sahibi, $og) {
         foreach ($kaldir as $ad) {
             add_filter('rank_math/opengraph/facebook/og_' . $ad, '__return_false', PHP_INT_MAX);
         }
+    } else {
+        // Jetpack prints its own Open Graph tags; drop only the ones the bridge replaces.
+        $kaldir = array_keys($og);
+        if (isset($og['image'])) {
+            $kaldir = array_merge($kaldir,
+                ['image:url', 'image:secure_url', 'image:type', 'image:width', 'image:height', 'image:alt']);
+        }
+        add_filter('jetpack_open_graph_tags', static function ($etiketler) use ($kaldir) {
+            foreach ($kaldir as $ad) {
+                unset($etiketler['og:' . $ad]);
+            }
+            return $etiketler;
+        }, PHP_INT_MAX);
     }
     add_action('wp_head', static function () use ($og) {
         foreach ($og as $ad => $metin) {
@@ -358,6 +371,10 @@ function icerik_yayina_bagla() {
             add_filter($sahibi === 'yoast' ? 'wpseo_metadesc' : 'rank_math/frontend/description',
                 static function () use ($aciklama) { return $aciklama; }, PHP_INT_MAX);
         } else {
+            add_filter('jetpack_seo_meta_tags', static function ($etiketler) {
+                unset($etiketler['description']);
+                return $etiketler;
+            }, PHP_INT_MAX);
             add_action('wp_head', static function () use ($aciklama) {
                 printf("<meta name=\"description\" content=\"%s\" />\n", esc_attr($aciklama));
             });

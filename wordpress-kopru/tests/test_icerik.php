@@ -134,6 +134,29 @@ namespace SeoDenetim\Kopru {
     kontrol($GLOBALS['hooks'] === [], 'Önizlemede üst yazma yok.');
     $GLOBALS['onizleme'] = false;
 
+    $onceki_veri = $GLOBALS['veri'];
+    $GLOBALS['hooks'] = [];
+    $GLOBALS['veri'] = ['seo_title' => 'Başlık'];
+    icerik_yayina_bagla();
+    kontrol(!isset($GLOBALS['hooks']['jetpack_seo_meta_tags']) && !isset($GLOBALS['hooks']['jetpack_open_graph_tags']),
+        'Açıklama ve Open Graph devralınmadıysa Jetpack etiketlerine dokunulmaz.');
+
+    $GLOBALS['hooks'] = [];
+    $GLOBALS['veri'] = ['seo_description' => 'Köprü açıklaması',
+        'og' => '{"title":"Köprü başlığı","image":"https://site.test/a.jpg"}'];
+    icerik_yayina_bagla();
+    $kancalar = $GLOBALS['hooks'];
+    kontrol(isset($kancalar['jetpack_seo_meta_tags'])
+        && $kancalar['jetpack_seo_meta_tags'][0](['description' => 'eski', 'robots' => 'noindex'])
+            === ['robots' => 'noindex'], 'Jetpack açıklaması devralınır; diğer meta etiketleri korunur.');
+    kontrol(isset($kancalar['jetpack_open_graph_tags']) && $kancalar['jetpack_open_graph_tags'][0]([
+        'og:title' => 'eski', 'og:image' => 'eski', 'og:image:secure_url' => 'eski', 'og:image:width' => 1,
+        'og:image:height' => 1, 'og:image:alt' => 'eski', 'og:image:type' => 'eski', 'og:url' => 'kalır',
+        'twitter:image' => 'kalır',
+    ]) === ['og:url' => 'kalır', 'twitter:image' => 'kalır'], 'Jetpack yalnızca devralınan Open Graph alanlarını bırakır.');
+
+    $GLOBALS['veri'] = $onceki_veri;
+    $GLOBALS['hooks'] = [];
     icerik_robots_kancasi('rank_math', 'noindex, follow');
     icerik_og_kancasi('rank_math', ['image' => 'https://site.test/a.jpg']);
     $kancalar = $GLOBALS['hooks'];

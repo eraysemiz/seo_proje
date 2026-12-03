@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SEO Denetim Köprüsü
  * Description: SEO Denetim Aracı'nın onaylı WordPress düzeltmeleri için REST alanları.
- * Version: 0.1.0
+ * Version: 0.1.1
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * License: MIT

@@ -202,6 +202,20 @@ def test_seo_alanlari_yoast_ve_rankmath():
     assert a.seo_alanlari("pages", 14) == {"title": None, "meta_description": None}
 
 
+def test_seo_alanlari_jetpack_ve_yoast_onceligi():
+    s = _sahte()
+    jetpack = {"jetpack_seo_html_title": "", "advanced_seo_description": ""}
+    s.nesneler[("pages", 15)] = {"title": "J", "content": "", "status": "publish", "link": SITE + "/j/",
+                                 "meta": dict(jetpack)}
+    s.nesneler[("pages", 16)] = {"title": "K", "content": "", "status": "publish", "link": SITE + "/k/",
+                                 "meta": {**jetpack, "_yoast_wpseo_title": "", "_yoast_wpseo_metadesc": ""}}
+    a, _ = _a(s)
+    assert a.seo_alanlari("pages", 15) == {"title": "meta/jetpack_seo_html_title",
+                                            "meta_description": "meta/advanced_seo_description"}
+    assert a.seo_alanlari("pages", 16) == {"title": "meta/_yoast_wpseo_title",
+                                            "meta_description": "meta/_yoast_wpseo_metadesc"}
+
+
 def test_sayfa_bul_alternate_link():
     a, _ = _a()
     html = ('<html><head><link rel="alternate" type="application/json" '

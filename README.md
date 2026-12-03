@@ -354,7 +354,7 @@ aynı adla başka bir ikon konabilir.
    yedeği geri yükler. Atlanan alanlar raporda görünür.
 
 Yayımlanmış yazı ve sayfa başlıkları, `unfiltered_html` yetkisine bağlı olarak ham içerikteki görsel alt
-metinleri ve REST’e açık Yoast veya Rank Math SEO alanları temel WordPress akışında düzenlenebilir.
+metinleri ve REST’e açık Yoast, Rank Math veya Jetpack SEO alanları temel WordPress akışında düzenlenebilir.
 Standart mod pasif WordPress denetimleri ve site haritası keşfi yapar. [WordPress REST meta alanları](https://developer.wordpress.org/rest-api/extending-the-rest-api/modifyin-responses/#working-with-registered-meta-in-the-rest-api)
 
 #### SEO Denetim Köprüsü

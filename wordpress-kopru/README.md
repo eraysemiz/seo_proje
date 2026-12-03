@@ -9,7 +9,7 @@ Köprü, SEO Denetim Aracı’nın onaylanan değişikliklerini WordPress’e uy
 3. Masaüstünde **Yönetici → WordPress sitesi** hedefini seçin. Kurulum adresi, kullanıcı adı ve uygulama parolasıyla taramayı başlatın. Belirli köprü değerleri önermek için isteğe bağlı **Köprü JSON dosyası** yolunu girin. Bu dosyaya parola eklemeyin.
 4. **Onay** ekranında değişikliği ve etkisini inceleyin. Köprü değişiklikleri tek tek onay ve ayrıca risk onayı ister. **Uygula** alanları yedekler, onaylanan değerleri yazar ve yeniden tarar. **Sonuçlar** ekranından son uygulamayı geri alabilirsiniz.
 
-Köprü kapalıyken WordPress REST akışı yayımlanmış yazı ve sayfa başlıklarını, `unfiltered_html` yetkisiyle ham içerikteki görsel alt metnini ve REST’e açılmış Yoast veya Rank Math başlık ve açıklama alanlarını kullanabilir. Standart mod pasif denetim ve site haritası keşfi yapar.
+Köprü kapalıyken WordPress REST akışı yayımlanmış yazı ve sayfa başlıklarını, `unfiltered_html` yetkisiyle ham içerikteki görsel alt metnini ve REST’e açılmış Yoast, Rank Math veya Jetpack SEO başlık ve açıklama alanlarını kullanabilir. Standart mod pasif denetim ve site haritası keşfi yapar.
 
 ## JSON dosyası
 
@@ -59,10 +59,10 @@ Remove-Item Env:SEO_WP_PAROLA
 
 | Alan | Kapsam |
 |---|---|
-| `seo_title`, `seo_description` | Yayımlanmış yazı veya sayfanın SEO metinleri. WordPress belge başlığı desteği ve bilinen Yoast veya Rank Math kancaları kullanılır. |
+| `seo_title`, `seo_description` | Yayımlanmış yazı veya sayfanın SEO metinleri. WordPress belge başlığı desteği ve bilinen Yoast veya Rank Math kancaları kullanılır. Jetpack SEO açıkken köprü açıklaması Jetpack’in açıklama etiketinin yerine geçer. |
 | `canonical` | Tam HTTP(S) adresi. Mevcut SEO eklentisinin indeksleme davranışı korunur. |
 | `robots_meta` | Virgülle ayrılmış yönergeler. Desteklenenler arasında `index`, `noindex`, `follow`, `nofollow`, `nosnippet` ve önizleme sınırları yer alır. Site görünürlüğü kapalıysa WordPress ayarı önceliklidir. |
-| `og` | `title`, `description`, `type`, `url`, `image`, `site_name` ve `locale` anahtarları. Bilinen üreticilerde yalnızca belirtilen alanlar devralınır. |
+| `og` | `title`, `description`, `type`, `url`, `image`, `site_name` ve `locale` anahtarları. Bilinen üreticilerde (Yoast, Rank Math, Jetpack) yalnızca belirtilen alanlar devralınır. |
 | `json_ld` | Schema.org bağlamında bir nesne veya nesne dizisi. Köprü yapılandırılmış veriyi mevcut grafiğin yanında yayımlar. Aynı varlığı tanımlayan verileri ve `@id` değerlerini onaydan önce kontrol edin. |
 | `theme_image_alt` | Pozitif WordPress görsel ek kimliğini düz metinle eşleyen nesne. `{"42":""}` görseli dekoratif işaretler. WordPress’in `wp_get_attachment_image()` ile ürettiği görseller etkilenir. Sabit tema HTML’i ve statik blok HTML’i tema veya yazı düzenleyicisinden yönetilir. |
 | `viewport`, `charset` | Yalnızca aşağıdaki tema desteğiyle. İzinli değerler `width=device-width, initial-scale=1` ve site kodlamasıyla eşleşen `UTF-8`’dir. |
