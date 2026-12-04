@@ -1,0 +1,16 @@
+﻿model;retry;varyant;metrik;kosul;referans;fark;alt;ust;n;anlamli
+qwen/qwen3.5-9b;1;temel;cozum_orani;ornek+bilgi;sifir;0.041;-0.0317;0.1152;87;hayir
+qwen/qwen3.5-9b;1;temel;toplam_cozum_orani;ornek+bilgi;sifir;0.047;-0.0041;0.0993;88;hayir
+qwen/qwen3.5-9b;1;temel;metin_cozum_orani;ornek+bilgi;sifir;0.0492;-0.0471;0.1473;85;hayir
+qwen/qwen3.5-9b;1;aday3;cozum_orani;sifir;sifir;0.0671;0.0287;0.1083;87;evet
+qwen/qwen3.5-9b;1;aday3;toplam_cozum_orani;sifir;sifir;0.056;0.0288;0.0912;88;evet
+qwen/qwen3.5-9b;1;aday3;metin_cozum_orani;sifir;sifir;0.094;0.0312;0.1607;85;evet
+qwen/qwen3.5-9b;1;girdi_sozlugu;cozum_orani;sifir;sifir;0.0294;0.0037;0.058;88;evet
+qwen/qwen3.5-9b;1;girdi_sozlugu;toplam_cozum_orani;sifir;sifir;0.0266;0.0039;0.0518;89;evet
+qwen/qwen3.5-9b;1;girdi_sozlugu;metin_cozum_orani;sifir;sifir;0.031;-0.0077;0.0697;86;hayir
+qwen/qwen3.5-9b;1;sayisal_geri;cozum_orani;sifir;sifir;0.0182;-0.0479;0.0786;87;hayir
+qwen/qwen3.5-9b;1;sayisal_geri;toplam_cozum_orani;sifir;sifir;0.02;-0.0275;0.0647;88;hayir
+qwen/qwen3.5-9b;1;sayisal_geri;metin_cozum_orani;sifir;sifir;0.0392;-0.0412;0.1175;85;hayir
+qwen/qwen3.5-9b;1;sema;cozum_orani;sifir;sifir;0.0422;-0.0068;0.0913;87;hayir
+qwen/qwen3.5-9b;1;sema;toplam_cozum_orani;sifir;sifir;0.0439;0.0128;0.081;88;evet
+qwen/qwen3.5-9b;1;sema;metin_cozum_orani;sifir;sifir;0.0568;-0.0138;0.1294;85;hayir
