@@ -159,8 +159,9 @@ def uydurma_denetimi(metin, kaynak_metin, d=None, kisa_alan=False, ozet_alani=Fa
     return ""
 
 
-def dogrula_metin(alan, deger, kaynak_metin, dil="tr", d=None):
+def dogrula_metin(alan, deger, kaynak_metin, dil="tr", d=None, dil_metni=""):
     """Kisa metin alani (title, meta_description, h1, img_alt, baglanti_metni) ve paragraf.
+    dil_metni: yalnizca Turkce karakter denetiminde kullanilan ek metin; iddialara dayanak olmaz.
     (gecerli_mi, neden, yer_tutucu_var_mi) dondurur."""
     if not isinstance(deger, str) or not deger.strip():
         return False, "bos_deger", False
@@ -177,7 +178,7 @@ def dogrula_metin(alan, deger, kaynak_metin, dil="tr", d=None):
         n = len(v.split())
         if not 60 <= n <= 260:
             return False, f"paragraf_kelime_sayisi_{n} (beklenen 60-260)", False
-    neden = dil_denetimi(v, dil, kaynak_metin) or kalip_denetimi(alan, v, (d or {}).get("site_adi"))
+    neden = dil_denetimi(v, dil, f"{kaynak_metin or ''} {dil_metni}") or kalip_denetimi(alan, v, (d or {}).get("site_adi"))
     if neden:
         return False, neden, False
     neden = uydurma_denetimi(v, kaynak_metin, d, kisa_alan=alan in ("title", "h1"), ozet_alani=alan == "meta_description")

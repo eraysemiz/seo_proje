@@ -125,7 +125,7 @@ def degerlendir(d, kaynak_metin=None, guven=None, nedenler=None):
             oran = _dayanak(d.get("yeni"), kaynak_metin)
             if oran is not None and oran < DAYANAK_ESIGI:
                 g -= round((DAYANAK_ESIGI - oran) * 0.6, 3)
-                nedenler.append(f"önerideki kelimelerin %{round(100 * (1 - oran))}'i kaynakta (sayfa + bilgi tabanı) geçmiyor")
+                nedenler.append(f"önerideki kelimelerin %{round(100 * (1 - oran))}'i sayfadan derlenen kaynakta geçmiyor")
     d["guven"] = round(max(0.0, min(1.0, g)), 2)
     d["guven_nedenleri"] = nedenler
     d["zorunlu_onay"] = zorunlu_onay_nedeni(d)

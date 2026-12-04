@@ -200,6 +200,8 @@ def plan_uret(kayitlar, tarama_bulgulari, adaptor, temel_url, dil="tr", yz=None,
         kopru = wp_kopru.degerleri_dogrula(kopru_degerleri or {})
         site_onerildi = wp_kopru.site_onerileri(p, kayitlar, kopru["site"])
         tekrarlar = _bulgular(p, tarama_bulgulari)
+        for anahtar, kodlar in tekrarlar.items():       # model cagrilarindan once: bu degerler sayfa bilgisi degil
+            p.tekrar_alanlari[anahtar].update(dz.TEKRAR_ALANLARI[kod] for kod in kodlar if kod in dz.TEKRAR_ALANLARI)
         acik_sayfalar = {url_anahtari(u): alanlar for u, alanlar in kopru["sayfalar"].items()}
         icerik_yazabilir_mi = cache(adaptor.icerik_yazabilir_mi)
         islenen = set()

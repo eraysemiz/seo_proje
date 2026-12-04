@@ -34,7 +34,8 @@ class SahteModel:
             deger = "Çaylıbahçe Çay Bahçelerinde Siyah Çay Üretimi"
         if kodlar == ["img_alt_eksik"]:
             deger = "Çaylıbahçe siyah çay bahçesi"
-        return {"deger": deger, "gerekce": "Sayfa içeriğine dayanır.", "kaynak_metni": deger, "kaynaklar": []}
+        return {"deger": deger, "gerekce": "Sayfa içeriğine dayanır.",
+                "kaynak_metni": "Açıklama sayfanın konusunu kendi cümleleriyle özetlemelidir.", "kaynaklar": []}
 
 
 @pytest.fixture
@@ -45,7 +46,7 @@ def wordpress():
     sahte = SahteWP({("pages", 12): kayit})
     html = ('<html lang="tr"><head><title>Çaylıbahçe</title>'
             f'<link rel="alternate" type="application/json" href="{SITE}/wp-json/wp/v2/pages/12">'
-            '</head><body><main><h1>Çaylıbahçe</h1><p>Çaylıbahçe çay bahçelerinde siyah çay üretimi.</p>'
+            '</head><body><main><h1>Çaylıbahçe</h1><p>Çaylıbahçe çay bahçelerinde siyah çay üretimi, hasat dönemi ve demleme yöntemleri.</p>'
             '<img src="/wp-content/cay-300x200.jpg?size=300"><img src="/wp-content/logo.jpg">'
             '</main></body></html>')
     public = SahteSayfalar({SAYFA: html})

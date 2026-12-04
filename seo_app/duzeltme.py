@@ -15,6 +15,7 @@ import re
 import struct
 import time
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -23,7 +24,7 @@ import requests
 from . import guven as gv
 from . import html_konum as hk
 from . import kategoriler as kat
-from .cikarma import (KULLANICI_ALANI, anlamsiz_alt_mi, extract, gorsel_yolu, imza_benzerligi, kelimeler,
+from .cikarma import (KULLANICI_ALANI, anlamsiz_alt_mi, extract, gorsel_yolu, imza_benzerligi, kelimeler, kokler,
                       ortak_bloklar, tr_lower, url_anahtari)
 from .kurallar import TARAMA_GENELI_KODLARI as TARAMA_GENELI
 from .kurallar import hreflang_gecerli_mi
@@ -138,6 +139,7 @@ class Plan:
         self.degisiklikler, self.elle, self.atlanan, self.ek_bulgular = [], [], [], []
         self.kaynak_metinleri = {}
         self.kaynak_hatalari = {}       # kaynak anahtari -> bilgi tabani okunamadiysa nedeni
+        self.tekrar_alanlari = defaultdict(set)     # url anahtari -> baska sayfayla tekrarlandigi icin guvenilmeyen alanlar
         self.oturum = oturum or requests.Session()
         self.oturum.headers["User-Agent"] = KULLANICI_AJANI
         self._durum_onbellek = {}
@@ -251,15 +253,30 @@ def _href_bicimi(eski_href, yeni_url):
     return p.path + ("?" + p.query if p.query else "")
 
 
-def _sayfa_metni(s, sinir=1500):
-    return " ".join(filter(None, [s.d.get("title"), s.d.get("meta_description"), " ".join(s.d.get("h1") or []),
-                                  (s.d.get("icerik_ozeti") or s.d.get("text_sample") or "")[:sinir]]))
+TEKRAR_ALANLARI = {"title_tekrar": "title", "meta_tekrar": "meta_description"}
 
 
-def _sayfa_verisi(p, s, ek=None):
-    veri = {"site_adi": s.d.get("site_adi"), "adres": s.url, "title": s.d.get("title"),
-            "meta_description": s.d.get("meta_description"), "h1": s.d.get("h1"), "h2": (s.d.get("h2") or [])[:8],
-            "icerik_ozeti": (s.d.get("icerik_ozeti") or s.d.get("text_sample") or "")[:1200]}
+def _model_belgesi(p, s):
+    """Sayfa bilgisi olarak guvenilen belge: baska sayfayla tekrarlanip yenisi istenen title/aciklama modele
+    gitmez, dogrulama kaynagina ve kelime sozlugune girmez. s.d degismez."""
+    atilan = p.tekrar_alanlari.get(url_anahtari(s.url))
+    if not atilan:
+        return s.d
+    d = {**s.d, **dict.fromkeys(atilan)}
+    d["kelime_kokleri"] = s.d["govde_kokleri"] | kokler(" ".join([
+        d.get("title") or "", d.get("meta_description") or "", " ".join(d.get("h1") or []), d.get("site_adi") or ""]))
+    return d
+
+
+def _sayfa_metni(d, sinir=1500):
+    return " ".join(filter(None, [d.get("title"), d.get("meta_description"), " ".join(d.get("h1") or []),
+                                  (d.get("icerik_ozeti") or d.get("text_sample") or "")[:sinir]]))
+
+
+def _sayfa_verisi(s, d, ek=None):
+    veri = {"site_adi": d.get("site_adi"), "adres": s.url, "title": d.get("title"),
+            "meta_description": d.get("meta_description"), "h1": d.get("h1"), "h2": (d.get("h2") or [])[:8],
+            "icerik_ozeti": (d.get("icerik_ozeti") or d.get("text_sample") or "")[:1200]}
     veri.update(ek or {})
     return veri
 
@@ -815,17 +832,20 @@ def _model_metni(p, s, alan, kodlar, gorev, ek_veri=None, kaynak_ek=""):
     """Modelden metin onerisi alir ve dogrular. Dogrulamadan gecmeyen oneri ret nedeniyle birlikte bir kez
     daha sorulur. (deger, cevap, kaynak, dogrulama, yer_tutucu, deneme) dondurur."""
     _model_yok(p)
-    istek = gorev
+    d, istek = _model_belgesi(p, s), gorev
     for deneme in (1, 2):
         try:
-            cevap = p.yz.iste(istek, s.d, kodlar, _sayfa_verisi(p, s, ek_veri), dil=s.dil or p.dil)
+            cevap = p.yz.iste(istek, d, kodlar, _sayfa_verisi(s, d, ek_veri), dil=s.dil or p.dil)
         except YZHatasi as e:
             raise Atla("model önerisi alınamadı: " + str(e))
         deger = cevap["deger"] if isinstance(cevap["deger"], str) else json.dumps(cevap["deger"], ensure_ascii=False)
         deger = deger.strip().strip('"').strip()
-        kaynak = _kaynak_kaydet(p, f"{s.dosya}#{alan}", _sayfa_metni(s, 4000), kaynak_ek, cevap["kaynak_metni"])
+        # bilgi tabani (SEO yonergeleri) sayfa bilgisi degildir: dogrulama kaynagina girmez, yalnizca
+        # Turkce karakter denetimine sozluk olur
+        kaynak = _kaynak_kaydet(p, f"{s.dosya}#{alan}", _sayfa_metni(d, 4000), kaynak_ek)
         p.kaynak_hatalari[kaynak] = cevap.get("kaynak_hatasi", "")
-        gecti, neden, yer = dogrula_metin(alan, deger, p.kaynak_metinleri[kaynak], s.dil or p.dil, s.d)
+        dil_metni = cevap["kaynak_metni"]
+        gecti, neden, yer = dogrula_metin(alan, deger, p.kaynak_metinleri[kaynak], s.dil or p.dil, d, dil_metni)
         if gecti or deneme == 2:
             break
         p.yaz(f"   öneri doğrulamadan geçmedi ({neden}); model nedeniyle birlikte yeniden soruluyor")
@@ -833,7 +853,7 @@ def _model_metni(p, s, alan, kodlar, gorev, ek_veri=None, kaynak_ek=""):
     dogrulama = {"gecti": gecti, "neden": neden}
     kisa = uzunluk_kirp(alan, deger) if not gecti and "_uzunluk_" in neden and alan in ALAN_SINIRI else None
     if kisa:
-        g2, n2, y2 = dogrula_metin(alan, kisa, p.kaynak_metinleri[kaynak], s.dil or p.dil, s.d)
+        g2, n2, y2 = dogrula_metin(alan, kisa, p.kaynak_metinleri[kaynak], s.dil or p.dil, d, dil_metni)
         if g2:
             p.yaz(f"   öneri uzunluk sınırına kırpıldı: {kisa!r}")
             deger, yer, dogrulama = kisa, y2, {"gecti": True, "neden": "", "kirpildi": True}
@@ -1138,13 +1158,13 @@ def yz_jsonld(p, s, b):
         ek["logo_adresi"] = logo
     turler = ["Organization", "OnlineStore", "Store", "LocalBusiness", "Corporation"] if tur == "Organization" else [tur]
     gorev = istek = jsonld_gorevi(tur, mevcut)
+    d = _model_belgesi(p, s)
     for deneme in (1, 2):
         try:
-            cevap = p.yz.iste(istek, s.d, [kod], _sayfa_verisi(p, s, ek), dil=s.dil or p.dil)
+            cevap = p.yz.iste(istek, d, [kod], _sayfa_verisi(s, d, ek), dil=s.dil or p.dil)
         except YZHatasi as e:
             raise Atla("model önerisi alınamadı: " + str(e))
-        kaynak = _kaynak_kaydet(p, f"{s.dosya}#jsonld", _sayfa_metni(s, 4000), mevcut or "", logo or "",
-                                cevap["kaynak_metni"])
+        kaynak = _kaynak_kaydet(p, f"{s.dosya}#jsonld", _sayfa_metni(d, 4000), mevcut or "", logo or "")
         p.kaynak_hatalari[kaynak] = cevap.get("kaynak_hatasi", "")
         ham, notlar = _jsonld_hazirla(cevap["deger"], tur)
         gecti, neden, yer, nesne = dogrula_jsonld(ham, turler, p.kaynak_metinleri[kaynak],
@@ -1428,6 +1448,7 @@ def plan_uret(kayitlar, tarama_bulgulari, adaptor, temel_url, dil="tr", yz=None,
     for k in kayitlar:
         if not (k.get("hata") or k.get("atlandi")):
             kayitlar_url.setdefault(url_anahtari(k.get("site_url") or k.get("ad")), k)
+    _tekrarlari_isaretle(p, kayitlar_url, tarama_bulgulari)
     # her dosya bir kez, adresi dosyasina yonlendirmesiz gelen kayitla islenir
     islenen, sayfa_kayitlari = set(), []
     for k in kayitlar:
@@ -1576,6 +1597,29 @@ def _elle_ekle(p, kod, url, katman=None):
                    "duzeltme": kat.duzeltme_metni(kod), "sayfalar": [url]})
 
 
+def _grup_dosyalari(p, sayfalar, kayitlar_url):
+    """Tarama geneli bir grubun [(dosya, url)] listesi; ayni dosyanin farkli adresleri tek sayilir."""
+    dosyalar = []
+    for a in sayfalar:
+        k = kayitlar_url.get(url_anahtari(a))
+        url = (k or {}).get("site_url") or a
+        dosya = p.url_dosya(url)
+        if dosya and dosya not in [d for d, _ in dosyalar] and not urlsplit(a).query and \
+                url_anahtari(url) == url_anahtari(a):
+            dosyalar.append((dosya, url))
+    return dosyalar
+
+
+def _tekrarlari_isaretle(p, kayitlar_url, bulgular):
+    """Yenisi istenecek tekrarli title/aciklamalari hicbir model cagrisindan once isaretler
+    (grubun ilk sayfasi degerini korur)."""
+    for g in bulgular or []:
+        alan = TEKRAR_ALANLARI.get(g["sorun"])
+        if alan:
+            for _, url in _grup_dosyalari(p, g.get("sayfalar") or [], kayitlar_url)[1:]:
+                p.tekrar_alanlari[url_anahtari(url)].add(alan)
+
+
 def _tarama_geneli(p, kayitlar, kayitlar_url, bulgular):
     """Sayfalar arasi bulgular: tekrarlar, yetim/derin sayfalar, hreflang donusu."""
     for g in bulgular or []:
@@ -1583,14 +1627,7 @@ def _tarama_geneli(p, kayitlar, kayitlar_url, bulgular):
         sayfalar = g.get("sayfalar") or []
         if kod in ("title_tekrar", "meta_tekrar", "h1_tekrar", "icerik_tekrar", "icerik_benzer"):
             # grubun ilk sayfasi (tarama sirasiyla) korunur; ayni dosyanin farkli adresleri tek sayilir
-            dosyalar = []
-            for a in sayfalar:
-                k = kayitlar_url.get(url_anahtari(a))
-                url = (k or {}).get("site_url") or a
-                dosya = p.url_dosya(url)
-                if dosya and dosya not in [d for d, _ in dosyalar] and not urlsplit(a).query and \
-                        url_anahtari(url) == url_anahtari(a):
-                    dosyalar.append((dosya, url))
+            dosyalar = _grup_dosyalari(p, sayfalar, kayitlar_url)
             if len(dosyalar) < 2:
                 for a in sayfalar:
                     p.atla(kod, a, "tekrar eden adresler aynı dosyaya ait (yönlendirme ya da parametre); "

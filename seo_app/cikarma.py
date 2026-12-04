@@ -304,6 +304,7 @@ def extract(html: str, ortak=frozenset()) -> dict:
     # anahtar kelime yogunlugu: ana icerikteki 5+ harfli kelimelerin kok sikliklari (en sik 40)
     sayac = Counter(w[:5] for w in kelimeler(icerik_metni) if len(w) >= 5)
     sonuc["icerik_kok_sayilari"] = dict(sayac.most_common(40))
+    sonuc["govde_kokleri"] = kokler(model_metni)           # title/aciklama guvenilmez sayilirsa sozluk bundan kurulur
     sonuc["kelime_kokleri"] = kokler(" ".join([
         model_metni, sonuc["title"] or "", sonuc["meta_description"] or "", " ".join(sonuc["h1"]),
         sonuc["site_adi"] or ""]))
